@@ -1,22 +1,22 @@
-# إصلاح إعداد Supabase وإنشاء أول حساب مدير
+# BIGGEST — إعداد Supabase والحسابات دون رسائل بريد
 
-هذا الدليل مخصص للنسخة متعددة التطبيقات. تطبيق لوحة الإدارة هو مشروع Next.js مستقل داخل `apps/admin`، ولذلك يقرأ ملف البيئة من مجلد التطبيق الذي يحتوي `package.json`، وليس من `src`.
+## نموذج الحسابات الجديد
 
-## 1) إنشاء ملف إعداد الإدارة
+- لا يوجد تسجيل ذاتي في لوحة الإدارة.
+- لا تستخدم `auth.signUp()` ولا `inviteUserByEmail()` لإنشاء الحسابات التشغيلية.
+- أول Super Admin يُنشأ يدويًا من Supabase Authentication Users مع Auto Confirm، ثم يُنشأ ملفه في `public.profiles` عبر `docs/CREATE-FIRST-SUPER-ADMIN.sql`.
+- بعد ذلك ينشئ السوبر أدمن ومدير النظام الحسابات من شاشة **الفروع والموظفون**. يتم استخدام `auth.admin.createUser({ email_confirm: true })` من الـ Worker على الخادم فقط؛ لا يتم إرسال أي رسالة Gmail أو رسالة تفعيل.
+- السوبر أدمن وحده يستطيع إنشاء حساب بدور `admin`. مدير النظام يستطيع إنشاء مدير فرع أو أمين مخزن أو محاسب أو كاشير.
+- كل حساب يحتاج بريدًا فريدًا وكلمة مرور أولية قوية (10 أحرف على الأقل). سلّم كلمة المرور للموظف بطريقة آمنة، ولا ترسلها عبر مجموعة أو قناة عامة. اطلب منه تغييرها بعد أول دخول.
 
-من PowerShell داخل مجلد المشروع الرئيسي شغّل:
+## 1. متغيرات لوحة الإدارة
 
-```powershell
-pnpm setup:admin-env
-```
-
-أو أنشئ الملف يدويًا بنسخ:
+أنشئ `apps/admin/.env.local` من المثال:
 
 ```powershell
 Copy-Item apps/admin/.env.local.example apps/admin/.env.local
+notepad apps/admin/.env.local
 ```
-
-ثم ضع القيم الحقيقية:
 
 ```dotenv
 NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
@@ -24,83 +24,74 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 NEXT_PUBLIC_API_URL=http://localhost:8787
 ```
 
-في المشاريع القديمة يمكن استخدام المفتاح العام القديم بدل سطر Publishable:
+يمكن استخدام `NEXT_PUBLIC_SUPABASE_ANON_KEY` بدل publishable في المشاريع القديمة. لا تضع `sb_secret_...` أو `service_role` في تطبيق الإدارة.
 
-```dotenv
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
-```
-
-لا تضع `service_role` أو `sb_secret_...` في ملف الإدارة، ولا ترسلها في المتصفح. المفتاح العام `sb_publishable_...` هو الاختيار المفضل، و`anon` القديم مدعوم للتوافق.
-
-**من أين تحصل على القيم؟**
-
-Supabase Dashboard → مشروع BIGGEST → Project Settings → API. انسخ Project URL، ثم انسخ Publishable key من API Keys. إذا كان المشروع قديمًا ولم يظهر Publishable key، استخدم anon public key. لا تستخدم Secret key.
-
-## 2) تطبيق تحديث قاعدة البيانات
-
-تحتاج قاعدة البيانات إلى migrations من `0001` حتى `0014` بالترتيب. Migration رقم `0013` يضيف إنشاء أول Super Admin بشكل آمن، و`0014` يضيف فهرس تتبع الطلبات.
+## 2. ترحيلات قاعدة البيانات
 
 من جذر المشروع:
 
 ```powershell
+corepack enable
+corepack prepare pnpm@10.20.0 --activate
+pnpm install
 pnpm exec supabase login
 pnpm exec supabase link --project-ref YOUR_PROJECT_REF
 pnpm exec supabase db push --dry-run --remote
 pnpm db:push
 ```
 
-يقوم `pnpm db:push` بمزامنة الملفات الأصلية من `packages/database/migrations` إلى مسار Supabase CLI القياسي `supabase/migrations`، ثم يشغّل `supabase db push --remote` صراحةً على المشروع المرتبط ويطلب تأكيدك. أضفنا Supabase CLI `3.4.0` كاعتماد محلي للمشروع لتجنب الاعتماد على تثبيت عام غير معروف. في CLI v3 أصبح `db push` يستهدف البيئة المحلية افتراضيًا؛ لذلك لا تحذف `--remote` من أمر النشر. لا تستخدم `--yes` أثناء التشغيل اليدوي؛ راجع التغييرات ووافق عليها بنفسك. استخدم مشروع Staging عند الاختبار أولًا، واحتفظ بنسخة احتياطية قبل أي ترحيل لقاعدة إنتاجية.
+راجع نتيجة `dry-run` قبل تطبيقها. يجب أن تكون migrations من 0001 إلى 0016 مطبقة على نفس مشروع Supabase الذي يشير إليه `.env.local`. Migration 0015 تمنح `authenticated` صلاحيات الجدول اللازمة مع استمرار RLS، وMigration 0016 تغلق bootstrap القديم من المتصفح؛ لا تعطّل RLS.
 
-## 3) تفعيل البريد في Supabase Auth
+## 3. إنشاء أول Super Admin يدويًا دون بريد
 
-من Supabase Dashboard:
+1. افتح Supabase Dashboard للمشروع الصحيح.
+2. Authentication → Users → Add user.
+3. أدخل البريد الحقيقي وكلمة مرور قوية، وفعّل **Auto Confirm User**. هذا ينشئ هوية Auth دون إرسال رسالة تفعيل.
+4. افتح SQL Editor.
+5. افتح `docs/CREATE-FIRST-SUPER-ADMIN.sql`، وعدّل `OWNER_EMAIL@example.com` والاسم.
+6. نفّذ SQL. يجب أن يرجع استعلام التحقق صفًا واحدًا بدور `super_admin`.
+7. افتح لوحة الإدارة وسجّل الدخول بنفس البريد وكلمة المرور.
 
-- Authentication → Providers → Email: تأكد أن Email provider مفعّل.
-- Authentication → Settings / Sign In: فعّل السماح بالتسجيل بالبريد الإلكتروني أثناء إنشاء الحساب الأول.
-- لو كان Email confirmations مفعّلًا، افتح رسالة التأكيد واضغط الرابط من نفس المتصفح. يوجد زر لإعادة إرسال رسالة التأكيد في شاشة إنشاء الحساب عند الحاجة. سيعيدك إلى `/auth/callback`.
-- Authentication → URL Configuration: أضف `http://localhost:3000/auth/callback` إلى Redirect URLs للتطوير، وأضف رابط النطاق الإنتاجي الصحيح قبل النشر.
+السكريبت لا يكتب مباشرة في جداول Auth الداخلية؛ إنشاء هوية Auth يتم من أداة Supabase الرسمية، وSQL ينشئ سجل الصلاحية والربط داخل قاعدة BIGGEST. هذا أكثر أمانًا من إدخال صفوف يدويًا في `auth.users` أو `auth.identities` لأنهما جداول داخلية يديرها Supabase Auth.
 
-لا أنصح بإيقاف تأكيد البريد في الإنتاج. يمكن تفعيله في بيئة التطوير فقط لتسريع أول اختبار. فعّل Email Signups فقط أثناء إعداد أول مدير ومن بيئة موثوقة، ثم عطّل التسجيل العام فور نجاح التهيئة؛ لا تترك نافذة التسجيل الأول مفتوحة على موقع عام.
+## 4. إنشاء بقية الحسابات دون Gmail
 
-## 4) إنشاء حساب السوبر أدمن
+1. شغّل الـ Worker واضبط أسراره:
+   - `SUPABASE_URL`
+   - `SUPABASE_SECRET_KEY` (أو `SUPABASE_SERVICE_ROLE_KEY` القديم)
+   - `ADMIN_ORIGIN=http://localhost:3000`
+2. من شاشة الفروع والموظفين اختر **إنشاء حساب موظف**.
+3. أدخل الاسم والبريد وكلمة المرور الأولية والدور والفرع.
+4. يُنشأ حساب Auth مؤكد مباشرة باستخدام Admin API، ثم ينشأ صف `profiles` داخل نفس الشركة. لا يتم إرسال أي بريد.
+5. إذا فشل إنشاء profile بعد إنشاء Auth، يحذف الـ Worker مستخدم Auth الذي أنشأه لتجنب حساب يتيم.
 
-بعد تطبيق migrations وضبط ملف البيئة:
+مفتاح `SUPABASE_SECRET_KEY` يبقى في أسرار Worker فقط. لا تضعه في `.env.local` للواجهة، ولا في متغير `NEXT_PUBLIC_*`، ولا في Git.
+
+## 5. إصلاح GET /auth/v1/user 403
+
+النسخة السابقة كانت تستدعي `auth.getUser()` من داخل `loadProfile` بعد فشل العثور على ملف الموظف. هذا الطلب يرسل طلب تحقق شبكي إضافيًا إلى `/auth/v1/user`، وكان يُظهر 403 في المتصفح ويخفي السبب الأصلي (غياب profile أو مشكلة RLS).
+
+النسخة الحالية:
+- تعتمد على جلسة `getSession()` المحلية وبيانات المستخدم الموجودة فيها عند تحميل الملف.
+- لا تستدعي `getUser()` من مسار تحميل profile في المتصفح.
+- تمنع تشغيل تحميل الملف مرتين عند تزامن `getSession()` مع `onAuthStateChange`.
+- تعرض خطأ `profiles`/RLS بصورة منفصلة إذا فشل استعلام الجدول.
+- ما زال الـ Worker يتحقق من JWT على الخادم باستخدام `auth.getUser(accessToken)` قبل تنفيذ عمليات الإدارة؛ وهذا تحقق خادمي صحيح وليس استدعاءً من المتصفح.
+
+إذا بقيت 403 في طلبات PostgREST بعد التحديث، تحقق من أن URL وPublishable key من نفس المشروع، وأن Migration 0015 مطبقة، وأن المستخدم نشط وله profile. لا تنسخ أي Secret key إلى المتصفح.
+
+## 6. تشغيل الخدمات
 
 ```powershell
 pnpm dev:admin
+pnpm dev:api
 ```
 
-افتح `http://localhost:3000`، ثم اختر «إنشاء حساب المدير الأول». أدخل الاسم والبريد وكلمة مرور لا تقل عن 10 أحرف.
+كل أمر في نافذة PowerShell منفصلة. أعد تشغيل Next.js بعد تغيير `.env.local`.
 
-- إذا كان تأكيد البريد متوقفًا في بيئة التطوير، ينشأ الحساب وملف `profiles` مباشرة.
-- إذا كان تأكيد البريد مفعّلًا، افتح رسالة التأكيد. عند عودتك، تنفذ تهيئة أول مدير بعد نجاح التحقق.
-- إذا سبق إنشاء حساب Auth ولم يُنشأ له صف `profiles`، لا تحاول التسجيل بالبريد نفسه مرة ثانية. سجّل الدخول بالحساب الموجود؛ ستظهر شاشة «استكمال إعداد حساب المدير» لتكوين ملف السوبر أدمن إذا لم يوجد مدير أول بعد.
-- تهيئة أول Super Admin مسموحة مرة واحدة فقط. بعد ذلك لا يوجد تسجيل عام للمديرين؛ أنشئ الموظفين من شاشة الفروع والموظفين عبر دعوة الإدارة.
+## 7. فحص ما قبل التشغيل
 
-Migration `0013_first_admin_bootstrap.sql` لا يستخدم Service Role في المتصفح. الإجراء `bootstrap_first_admin` يتطلب جلسة Auth صحيحة، ويقفل عملية التهيئة بقفل قاعدة بيانات حتى لا يستطيع مستخدمان الفوز بالتهيئة الأولى في نفس الوقت.
-
-## 5) تشغيل API والفرع والمتجر
-
-- الإدارة تقرأ `apps/admin/.env.local`.
-- المتجر يقرأ `apps/store/.env.local`؛ انسخ `apps/store/.env.local.example` واضبط API URL ورقم WhatsApp.
-- الـ Worker يقرأ `apps/api/.dev.vars` محليًا. انقل `SUPABASE_SECRET_KEY` إلى Worker Secrets عند النشر. لا تضعه في أي ملف `NEXT_PUBLIC_*`. المفتاح السري الحديث `sb_secret_...` هو المفضل، ويظل الاسم القديم مدعومًا مؤقتًا للتوافق.
-- اضبط `STORE_COMPANY_ID` على UUID الشركة المزروعة، واضبط `STORE_LOCATION_ID` على مخزون الموقع الذي اخترته في إعداد سياسة مخزون المتجر. الطلبات لن تُحجز دون موقع مخزون صحيح.
-
-## 6) تشخيص الخطأ
-
-| الرسالة | السبب المحتمل | الحل |
-| --- | --- | --- |
-| إعداد اتصال لوحة الإدارة | Next لم يجد URL أو المفتاح | راجع `apps/admin/.env.local` ثم أعد تشغيل `pnpm dev:admin` |
-| Invalid API key | تم نسخ مفتاح خاطئ أو مقطوع | استخدم Publishable أو anon public الخاص بنفس المشروع |
-| البريد مسجل بالفعل | يوجد مستخدم Auth سابق بنفس البريد | استخدم تسجيل الدخول بنفس الحساب؛ إذا لم يكن له صف `profiles` فسيحاول النظام تهيئة أول مدير بعد تسجيل الدخول |
-| البريد لم تصل له رسالة التفعيل | قد يكون إعداد SMTP أو حد إرسال الرسائل هو السبب | افحص Spam، واستخدم إعادة الإرسال، وتأكد من إعداد SMTP في Supabase للإنتاج |
-| Email not confirmed | تأكيد البريد لم يكتمل | افتح رسالة Supabase ثم عد إلى رابط callback |
-| function bootstrap_first_admin does not exist | Migration 0013 لم تُطبق | نفّذ `pnpm db:sync` ثم `pnpm db:push` |
-| RUN_DATABASE_MIGRATIONS_FIRST | قاعدة BIGGEST لم يتم تجهيزها | طبّق migrations من 0001 إلى 0014 بالترتيب |
-| FIRST_ADMIN_ALREADY_EXISTS | يوجد Super Admin بالفعل | لا تستخدم التسجيل العام؛ ادخل بحساب الإدارة أو اطلب دعوة |
-| الحساب غير مرتبط بملف موظف | Auth user موجود دون Profile | سجّل الدخول بالحساب الموجود؛ سيحاول النظام إنشاء ملف أول مدير إذا لم يكن هناك Super Admin، وإلا اطلب دعوة من الإدارة |
-| Invalid API key | تم نسخ مفتاح غير مطابق للمشروع | انسخ Publishable key وProject URL من نفس مشروع Supabase، دون مسافات أو اقتباسات |
-| Redirect URL not allowed | رابط callback غير مضاف لقائمة السماح | أضف `http://localhost:3000/auth/callback` إلى Redirect URLs |
-| تعذر الاتصال بـ Supabase | مشكلة شبكة أو DNS | افتح رابط Project URL وتحقق من الإنترنت وDNS قبل إعادة التجربة |
-
-بعد تعديل ملف البيئة، أوقف خادم Next.js وأعد تشغيله. متغيرات `NEXT_PUBLIC_*` تُضمّن في حزمة العميل أثناء البناء، لذلك تغييرها يتطلب إعادة تشغيل التطوير أو إعادة البناء في الإنتاج.
+- تحقق من أن حساب السوبر أدمن موجود في `auth.users` و`public.profiles` وله `role='super_admin'` و`active=true`.
+- تحقق أن `company_id` و`branch_id` يتبعان الشركة والفرع المزروعين.
+- اختبر إنشاء موظف تجريبي، ثم سجّل دخوله، ثم أوقف حسابه وتأكد من رفض الدخول إلى بيانات الإدارة.
+- تأكد أن مفتاح Worker السري غير موجود في Network requests أو ملفات `NEXT_PUBLIC_*`.

@@ -30,7 +30,7 @@ The browser apps use `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or the legacy `NEXT
 
 ## First super-admin user
 
-The bootstrap migration creates the BIGGEST company, a generic main branch, warehouse/branch/online locations, the initial code template and default feature flags. Migration `0013_first_admin_bootstrap.sql` adds a safe, one-time first-owner flow: create the account from the Admin login screen after migrations are applied. It creates the matching `profiles` row against the seeded BIGGEST company. It does not expose the service-role key to the browser. After the first Super Admin exists, public registration is closed; create employees through the staff-invitation flow. See `docs/ADMIN-SUPABASE-SETUP.md` for exact steps, environment-file location and Auth email settings.
+The bootstrap migration creates the BIGGEST company, a generic main branch, warehouse/branch/online locations, the initial code template and default feature flags. The first Super Admin is provisioned manually without sending email: add the Auth user through Supabase Authentication → Users with Auto Confirm enabled, then run `docs/CREATE-FIRST-SUPER-ADMIN.sql` to create the matching `profiles` row. Migration `0016_manual_super_admin_provisioning.sql` revokes browser execution of the legacy first-owner bootstrap RPC. Public self-registration is disabled. The Super Admin and authorized Admin create later accounts through the server-only Auth Admin API using `createUser` with `email_confirm: true`; this does not send invitation or confirmation email. See `docs/ADMIN-SUPABASE-SETUP.md` for exact steps.
 
 The migration set is kept in `packages/database/migrations`. The `pnpm db:push` script runs `pnpm db:sync` to copy SQL files into `supabase/migrations`, then invokes `supabase db push --remote` against the linked hosted project. Apply to an empty staging project first. Add real branches, branch locations, cashboxes, device registrations, hashed device tokens and offline quotas before enrolling a branch machine. Never use the demo MAIN branch as a production branch without confirming its identity.
 
@@ -42,7 +42,7 @@ Run `corepack enable`, `corepack prepare pnpm@10.20.0 --activate`, and `pnpm ins
 
 ## Migration application and release gate
 
-The repository currently includes migrations `0001_core.sql` through `0014_store_order_tracking.sql`. Apply them to an empty staging project first, not directly to production. Exercise each role and every sensitive RPC, then run inventory concurrency, order idempotency, offline event replay, backup decryption and restore tests. The source archive has not been applied to a live database or signed/built on Windows.
+The repository currently includes migrations `0001_core.sql` through `0016_manual_super_admin_provisioning.sql`. Apply them to an empty staging project first, not directly to production. Exercise each role and every sensitive RPC, then run inventory concurrency, order idempotency, offline event replay, backup decryption and restore tests. The source archive has not been applied to a live database or signed/built on Windows.
 
 
 ## Storefront public configuration

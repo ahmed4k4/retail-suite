@@ -15,7 +15,6 @@ type Env = {
   STORE_WHATSAPP_NUMBER?: string;
   R2_PUBLIC_URL?: string;
   STORE_MAX_ORDER_ITEMS?: string;
-  ADMIN_INVITE_REDIRECT_URL?: string;
   PRODUCT_MEDIA?: { put: (key: string, value: ArrayBuffer, options?: any) => Promise<unknown>; delete: (key: string) => Promise<void> };
 };
 const app = new Hono<{ Bindings: Env }>();
@@ -169,29 +168,37 @@ app.delete('/v1/admin/models/:modelId/images/:imageId', async c => {
   return c.json({ ok: true });
 });
 
-app.post('/v1/admin/staff/invite', async c => {
+app.post('/v1/admin/staff/create', async c => {
   const auth = await authorizedCompanyAdmin(c);
   if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
   const schema = z.object({
     email: z.string().trim().email().max(254),
     fullName: z.string().trim().min(2).max(100),
-    role: z.enum(['branch_manager','stock_keeper','accountant','cashier']),
+    password: z.string().min(10).max(128),
+    role: z.enum(['admin','branch_manager','stock_keeper','accountant','cashier']),
     branchId: z.string().uuid().nullable().optional(),
   }).strict();
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(jsonError('INVALID_STAFF_DETAILS', 400), 400);
+  if (!parsed.success) return c.json(jsonError('INVALID_STAFF_DETAILS', 400, 'راجع الاسم والبريد وكلمة المرور والدور.'), 400);
+  if (parsed.data.role === 'admin' && auth.profile.role !== 'super_admin') return c.json(jsonError('ROLE_ESCALATION_FORBIDDEN', 403, 'إنشاء مدير نظام جديد متاح للسوبر أدمن فقط.'), 403);
   const branchId = parsed.data.branchId || null;
-  if (parsed.data.role !== 'accountant' && !branchId) return c.json(jsonError('BRANCH_REQUIRED', 400), 400);
+  if (!['accountant','admin'].includes(parsed.data.role) && !branchId) return c.json(jsonError('BRANCH_REQUIRED', 400, 'يجب تحديد الفرع لهذا الدور.'), 400);
   if (branchId) {
-    const { data: branch } = await auth.db.from('branches').select('id').eq('id', branchId).eq('company_id', auth.profile.company_id).maybeSingle();
-    if (!branch) return c.json(jsonError('INVALID_BRANCH', 422), 422);
+    const { data: branch, error: branchError } = await auth.db.from('branches').select('id').eq('id', branchId).eq('company_id', auth.profile.company_id).maybeSingle();
+    if (branchError || !branch) return c.json(jsonError('INVALID_BRANCH', 422, 'الفرع غير موجود داخل شركتك.'), 422);
   }
-  const { data: invited, error: inviteError } = await auth.db.auth.admin.inviteUserByEmail(parsed.data.email, {
-    data: { full_name: parsed.data.fullName },
-    ...(c.env.ADMIN_INVITE_REDIRECT_URL ? { redirectTo: c.env.ADMIN_INVITE_REDIRECT_URL } : {}),
+  const { data: created, error: createError } = await auth.db.auth.admin.createUser({
+    email: parsed.data.email.toLowerCase(),
+    password: parsed.data.password,
+    email_confirm: true,
+    user_metadata: { full_name: parsed.data.fullName },
   });
-  const userId = invited.user?.id;
-  if (inviteError || !userId) return c.json(jsonError('INVITATION_FAILED', 422, inviteError?.message || 'Could not create invitation.'), 422);
+  const userId = created.user?.id;
+  if (createError || !userId) {
+    const message = createError?.message || 'تعذر إنشاء مستخدم Auth.';
+    const duplicate = /already|registered|exists/i.test(message);
+    return c.json(jsonError(duplicate ? 'ACCOUNT_ALREADY_EXISTS' : 'ACCOUNT_CREATE_FAILED', duplicate ? 409 : 422, duplicate ? 'هذا البريد مرتبط بحساب موجود بالفعل.' : message), duplicate ? 409 : 422);
+  }
   const { error: profileError } = await auth.db.from('profiles').insert({
     id: userId,
     company_id: auth.profile.company_id,
@@ -208,12 +215,12 @@ app.post('/v1/admin/staff/invite', async c => {
     company_id: auth.profile.company_id,
     actor_id: auth.profile.id,
     branch_id: branchId,
-    action: 'staff.invited',
+    action: 'staff.created_without_email',
     entity: 'profile',
     entity_id: userId,
-    after_data: { email: parsed.data.email, fullName: parsed.data.fullName, role: parsed.data.role },
+    after_data: { email: parsed.data.email.toLowerCase(), fullName: parsed.data.fullName, role: parsed.data.role, emailConfirmed: true },
   });
-  return c.json({ ok: true, userId, email: parsed.data.email, role: parsed.data.role }, 201);
+  return c.json({ ok: true, userId, email: parsed.data.email.toLowerCase(), role: parsed.data.role, emailSent: false }, 201);
 });
 
 app.get('/v1/store/catalog', async c => {

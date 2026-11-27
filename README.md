@@ -1,4 +1,4 @@
-# BIGGEST Retail Suite 2.2.0
+# BIGGEST Retail Suite 2.3.0
 
 نظام متكامل لإدارة نشاط الملابس متعدد الفروع، مع لوحة الإدارة والمتجر الإلكتروني ونقطة بيع محلية لكل فرع وخدمة نسخ احتياطي مستقلة. أعيد بناء المشروع من الصفر؛ ملفات الهوية فقط من النسخة القديمة موجودة في `assets/brand`.
 
@@ -6,10 +6,10 @@
 
 - `apps/admin` — لوحة إدارة Next.js عربية RTL، دخول Supabase، إدارة المنتجات والمتغيرات والصور، التوريد والمخزون والتسويات والتحويلات والمبيعات والمرتجعات والطلبات والعملاء والفروع والموظفين والحصص والحضور والورديات والخزائن والمصروفات والتقارير والصلاحيات والتدقيق وإعدادات الأكواد.
 - `apps/store` — واجهة بيع إلكتروني Fashion Editorial متجاوبة، تصنيفات ومنتجات ومقاسات وألوان وبحث وفرز ومفضلة وسلة وتجهيز طلب.
-- `apps/api` — Cloudflare Worker + Hono لواجهات المتجر ومزامنة الفروع ورفع الصور وإدارة الفروع ودعوات الموظفين.
+- `apps/api` — Cloudflare Worker + Hono لواجهات المتجر ومزامنة الفروع ورفع الصور وإدارة الفروع وإنشاء حسابات الموظفين دون بريد.
 - `apps/branch-agent` — تطبيق Electron/Windows مع SQLite WAL، بحث SKU/باركود، بيع دون اتصال، وسائل دفع، عملاء، ورديات، حضور، مرتجعات، Outbox، مزامنة ونسخ محلي.
 - `apps/server-agent` — خدمة Windows محلية للفحوصات، النسخ المشفر، التحقق من ملفات النسخ، الاحتفاظ الدوري وتصدير XLSX.
-- `packages/database/migrations` — مخطط PostgreSQL وRLS ودوال الأعمال والإصدارات `0001` إلى `0014`.
+- `packages/database/migrations` — مخطط PostgreSQL وRLS ودوال الأعمال والإصدارات `0001` إلى `0016`.
 - `packages/domain` — قواعد مشتركة للأكواد والمخزون والهاتف والصلاحيات والحضور والمزامنة.
 
 ## المتطلبات والتثبيت
@@ -37,8 +37,8 @@ pnpm dev:server  # Local backup service
 ## تهيئة قاعدة البيانات والتخزين
 
 1. بعد `pnpm install`، سجّل الدخول واربط المشروع باستخدام `pnpm exec supabase login` ثم `pnpm exec supabase link --project-ref YOUR_REF`.
-2. راجع كل الملفات في `packages/database/migrations` ثم افحص خطة الترحيل على مشروع Staging باستخدام `pnpm exec supabase db push --dry-run --remote`. بعد مراجعتها شغّل `pnpm db:push`؛ هذا الأمر يزامن 14 Migration تلقائيًا ويستخدم `--remote` صراحةً ليستهدف مشروع Supabase المرتبط، ويطلب تأكيدك قبل التطبيق.
-3. بعد إعداد `apps/admin/.env.local` وتفعيل Email Auth، افتح لوحة الإدارة وأنشئ أول حساب Super Admin من شاشة التسجيل الأولى. Migration 0013 ينشئ صف `profiles` مرة واحدة بعد تأكيد البريد. لا تنشئ الصف يدويًا.
+2. راجع كل الملفات في `packages/database/migrations` ثم افحص خطة الترحيل على مشروع Staging باستخدام `pnpm exec supabase db push --dry-run --remote`. بعد مراجعتها شغّل `pnpm db:push`؛ هذا الأمر يزامن 16 Migration تلقائيًا ويستخدم `--remote` صراحةً ليستهدف مشروع Supabase المرتبط، ويطلب تأكيدك قبل التطبيق. Migration 0015 تمنح `authenticated` صلاحية القراءة على الجداول المحمية بـRLS؛ Migration 0016 تغلق تهيئة المدير الأولى من المتصفح. لا تعطل RLS.
+3. أنشئ أول مستخدم Auth من Supabase Authentication → Users → Add user مع تفعيل Auto Confirm User (دون إرسال بريد)، ثم نفّذ `docs/CREATE-FIRST-SUPER-ADMIN.sql` في SQL Editor لإنشاء ملف `profiles` بدور `super_admin`.
 4. أنشئ R2 bucket باسم `biggest-product-media`، واربطه باسم `PRODUCT_MEDIA` كما في `apps/api/wrangler.toml`. أضف دومين صور عام موثوق واضبط `R2_PUBLIC_URL` في أسرار الـ Worker وملف `.dev.vars`.
 5. أنشئ فروعًا ومواقعها وخزائنها، ثم سجّل أجهزة الفروع ورموزها وتخصيصات البيع دون اتصال قبل تشغيل المزامنة.
 
@@ -52,8 +52,8 @@ pnpm dev:server  # Local backup service
 
 ## إصلاح إعداد Supabase وإنشاء حساب الإدارة
 
-راجع `docs/ADMIN-SUPABASE-SETUP.md`. يمكنك إنشاء ملف إعداد الإدارة تفاعليًا باستخدام `pnpm setup:admin-env` من PowerShell، أو نسخه يدويًا كما هو موضح في الدليل. ملف البيئة الخاص بلوحة الإدارة هو `apps/admin/.env.local` وليس `.env` في جذر المشروع؛ المتجر يستخدم `apps/store/.env.local`. يدعم Admin مفتاح Supabase الجديد `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` والاسم القديم `NEXT_PUBLIC_SUPABASE_ANON_KEY`. ويستخدم Worker المفتاح السري الجديد `SUPABASE_SECRET_KEY` مع دعم `SUPABASE_SERVICE_ROLE_KEY` للمشاريع القديمة فقط. أضفنا تسجيل أول Super Admin مرة واحدة عبر Migration 0013 دون كشف أي مفتاح سري للمتصفح، مع شاشة لاستكمال إعداد الحساب الموجود إذا كان حساب Auth قد أُنشئ سابقًا بلا ملف موظف.
+راجع `docs/ADMIN-SUPABASE-SETUP.md`. يمكنك إنشاء ملف إعداد الإدارة تفاعليًا باستخدام `pnpm setup:admin-env` من PowerShell، أو نسخه يدويًا كما هو موضح في الدليل. ملف البيئة الخاص بلوحة الإدارة هو `apps/admin/.env.local` وليس `.env` في جذر المشروع؛ المتجر يستخدم `apps/store/.env.local`. يدعم Admin مفتاح Supabase الجديد `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` والاسم القديم `NEXT_PUBLIC_SUPABASE_ANON_KEY`. ويستخدم Worker المفتاح السري الجديد `SUPABASE_SECRET_KEY` مع دعم `SUPABASE_SERVICE_ROLE_KEY` للمشاريع القديمة فقط. تم إغلاق التسجيل الذاتي. يُنشأ أول Super Admin يدويًا عبر Auth Users + SQL موضح في `docs/CREATE-FIRST-SUPER-ADMIN.sql`. بعد ذلك ينشئ السوبر أدمن ومدير النظام حسابات الموظفين من لوحة الإدارة باستخدام Worker و`auth.admin.createUser` مع `email_confirm: true` دون إرسال بريد. Migration 0016 تلغي صلاحية استدعاء مسار التهيئة القديم من المتصفح.
 
 ## صفحات المتجر
 
-الرئيسية، كل المنتجات، وصل حديثًا، فهرس المجموعات وصفحاتها، البحث والفلترة، تفاصيل المنتج، المفضلة، الحقيبة، إتمام الطلب، متابعة الطلب، من نحن، تواصل معنا، الشحن والاستبدال، ودليل المقاسات. أضيفي روابط الحسابات الرسمية في `apps/store/.env.local` لتظهر في التذييل والتواصل.
+الرئيسية، كل المنتجات، وصل حديثًا، فهرس المجموعات وصفحاتها، البحث والفلترة، تفاصيل المنتج، المفضلة، الحقيبة، إتمام الطلب، متابعة الطلب، من نحن، تواصل معنا، الشحن والاستبدال، ودليل المقاسات. أضف روابط الحسابات الرسمية في `apps/store/.env.local` لتظهر في التذييل والتواصل.

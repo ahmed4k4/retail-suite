@@ -36,7 +36,7 @@ export function getSupabase(): SupabaseClient | null {
         autoRefreshToken: true,
         detectSessionInUrl: true,
       },
-      global: { headers: { 'X-Client-Info': 'biggest-admin/2.2.0' } },
+      global: { headers: { 'X-Client-Info': 'biggest-admin/2.3.0' } },
     });
     clientFingerprint = fingerprint;
   }
