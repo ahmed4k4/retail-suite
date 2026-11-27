@@ -1,4 +1,4 @@
-# BIGGEST Retail Suite 2.1.0
+# BIGGEST Retail Suite 2.2.0
 
 نظام متكامل لإدارة نشاط الملابس متعدد الفروع، مع لوحة الإدارة والمتجر الإلكتروني ونقطة بيع محلية لكل فرع وخدمة نسخ احتياطي مستقلة. أعيد بناء المشروع من الصفر؛ ملفات الهوية فقط من النسخة القديمة موجودة في `assets/brand`.
 
@@ -9,14 +9,14 @@
 - `apps/api` — Cloudflare Worker + Hono لواجهات المتجر ومزامنة الفروع ورفع الصور وإدارة الفروع ودعوات الموظفين.
 - `apps/branch-agent` — تطبيق Electron/Windows مع SQLite WAL، بحث SKU/باركود، بيع دون اتصال، وسائل دفع، عملاء، ورديات، حضور، مرتجعات، Outbox، مزامنة ونسخ محلي.
 - `apps/server-agent` — خدمة Windows محلية للفحوصات، النسخ المشفر، التحقق من ملفات النسخ، الاحتفاظ الدوري وتصدير XLSX.
-- `packages/database/migrations` — مخطط PostgreSQL وRLS ودوال الأعمال والإصدارات `0001` إلى `0012`.
+- `packages/database/migrations` — مخطط PostgreSQL وRLS ودوال الأعمال والإصدارات `0001` إلى `0014`.
 - `packages/domain` — قواعد مشتركة للأكواد والمخزون والهاتف والصلاحيات والحضور والمزامنة.
 
 ## المتطلبات والتثبيت
 
 - Node.js 22 LTS وCorepack وpnpm 10.
 - قاعدة Supabase/PostgreSQL، Cloudflare Workers وR2 للصور، وجهاز Windows 10/11 لكل نقطة بيع.
-- انسخ `.env.example` إلى `.env` واضبط إعدادات البرامج المحلية. انسخ `apps/api/.dev.vars.example` إلى `apps/api/.dev.vars` وضع أسرار الـ Worker هناك. لا ترفع أي أسرار إلى Git ولا تضع `SUPABASE_SERVICE_ROLE_KEY` في المتصفح.
+- أنشئ `apps/admin/.env.local` و`apps/store/.env.local` من ملفات `.env.local.example` الموجودة داخل التطبيقين. انسخ `apps/api/.dev.vars.example` إلى `apps/api/.dev.vars` وضع أسرار الـ Worker هناك. ضع `SUPABASE_SECRET_KEY` في أسرار الـ Worker فقط، ولا تضعه في أي تطبيق متصفح. المفتاح القديم `SUPABASE_SERVICE_ROLE_KEY` مدعوم مؤقتًا للتوافق مع المشاريع القديمة.
 
 ```powershell
 corepack enable
@@ -36,9 +36,9 @@ pnpm dev:server  # Local backup service
 
 ## تهيئة قاعدة البيانات والتخزين
 
-1. أنشئ مشروع Supabase ثم نفّذ `supabase link --project-ref YOUR_REF`.
-2. راجع كل الملفات في `packages/database/migrations` ثم طبّقها على بيئة اختبار أولًا باستخدام `pnpm db:push`.
-3. أنشئ حساب المالك من Supabase Auth ثم أنشئ صف `profiles` المطابق لدوره `super_admin` باستخدام UUID حساب Auth. راجع `docs/DEPLOYMENT.md`.
+1. بعد `pnpm install`، سجّل الدخول واربط المشروع باستخدام `pnpm exec supabase login` ثم `pnpm exec supabase link --project-ref YOUR_REF`.
+2. راجع كل الملفات في `packages/database/migrations` ثم افحص خطة الترحيل على مشروع Staging باستخدام `pnpm exec supabase db push --dry-run --remote`. بعد مراجعتها شغّل `pnpm db:push`؛ هذا الأمر يزامن 14 Migration تلقائيًا ويستخدم `--remote` صراحةً ليستهدف مشروع Supabase المرتبط، ويطلب تأكيدك قبل التطبيق.
+3. بعد إعداد `apps/admin/.env.local` وتفعيل Email Auth، افتح لوحة الإدارة وأنشئ أول حساب Super Admin من شاشة التسجيل الأولى. Migration 0013 ينشئ صف `profiles` مرة واحدة بعد تأكيد البريد. لا تنشئ الصف يدويًا.
 4. أنشئ R2 bucket باسم `biggest-product-media`، واربطه باسم `PRODUCT_MEDIA` كما في `apps/api/wrangler.toml`. أضف دومين صور عام موثوق واضبط `R2_PUBLIC_URL` في أسرار الـ Worker وملف `.dev.vars`.
 5. أنشئ فروعًا ومواقعها وخزائنها، ثم سجّل أجهزة الفروع ورموزها وتخصيصات البيع دون اتصال قبل تشغيل المزامنة.
 
@@ -49,3 +49,11 @@ pnpm dev:server  # Local backup service
 ## حدود الإصدار الحالي
 
 هذه نسخة تطوير متقدمة وليست إصدار ERP معتمدًا للإنتاج. تم تنفيذ واجهات ووظائف أساسية كثيرة، لكن يلزم إعداد الأسرار والبنية السحابية وتشغيل جميع migrations واختبارات تكامل على staging. المزامنة تغطي تدفقات البداية (البيع والعميل والمرتجع والحضور والورديات) ولا تغطي بعد كل أنواع الحركات والإعدادات. برنامج الفرع يحتاج تسجيل الأجهزة وتخصيص الحصص، واختبار تعارض أجهزة متعددة، وبناء مثبت Windows وتكامل طابعة حرارية حقيقي. خادم النسخ يأخذ نسخ PostgreSQL محليًا مهيأً ولا ينفذ بعد مزامنة سحابية كاملة إلى نسخة محلية. المتجر يحتاج ربط الدومين والدفع والتوصيل ومراقبة الطلبات، وميزات ETA وMeta وWhatsApp الرسمية تحتاج مزودًا ومفاتيح واعتمادًا. راجع `docs/IMPLEMENTATION-STATUS.md` و`docs/GO-LIVE-CHECKLIST.md` قبل بيانات الإنتاج.
+
+## إصلاح إعداد Supabase وإنشاء حساب الإدارة
+
+راجع `docs/ADMIN-SUPABASE-SETUP.md`. يمكنك إنشاء ملف إعداد الإدارة تفاعليًا باستخدام `pnpm setup:admin-env` من PowerShell، أو نسخه يدويًا كما هو موضح في الدليل. ملف البيئة الخاص بلوحة الإدارة هو `apps/admin/.env.local` وليس `.env` في جذر المشروع؛ المتجر يستخدم `apps/store/.env.local`. يدعم Admin مفتاح Supabase الجديد `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` والاسم القديم `NEXT_PUBLIC_SUPABASE_ANON_KEY`. ويستخدم Worker المفتاح السري الجديد `SUPABASE_SECRET_KEY` مع دعم `SUPABASE_SERVICE_ROLE_KEY` للمشاريع القديمة فقط. أضفنا تسجيل أول Super Admin مرة واحدة عبر Migration 0013 دون كشف أي مفتاح سري للمتصفح، مع شاشة لاستكمال إعداد الحساب الموجود إذا كان حساب Auth قد أُنشئ سابقًا بلا ملف موظف.
+
+## صفحات المتجر
+
+الرئيسية، كل المنتجات، وصل حديثًا، فهرس المجموعات وصفحاتها، البحث والفلترة، تفاصيل المنتج، المفضلة، الحقيبة، إتمام الطلب، متابعة الطلب، من نحن، تواصل معنا، الشحن والاستبدال، ودليل المقاسات. أضيفي روابط الحسابات الرسمية في `apps/store/.env.local` لتظهر في التذييل والتواصل.

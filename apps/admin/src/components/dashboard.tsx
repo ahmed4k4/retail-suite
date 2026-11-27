@@ -10,7 +10,7 @@ import {
   LayoutDashboard, LogOut, Menu, Package, Plus, RefreshCw, Search, Settings, ShieldCheck, ShoppingBag,
   ShoppingCart, Store, Truck, Users, Wallet, Wifi, WifiOff, X
 } from 'lucide-react';
-import { getSupabase } from '@/lib/supabase';
+import { getSupabase, getSupabaseConfigStatus } from '@/lib/supabase';
 
 type Profile = { id:string; company_id:string; branch_id:string|null; full_name:string; role:string };
 type ModuleKey = 'overview'|'models'|'labels'|'intake'|'stock'|'transfers'|'sales'|'returns'|'orders'|'customers'|'branches'|'quotas'|'attendance'|'shifts'|'finance'|'reports'|'permissions'|'audit'|'settings';
@@ -59,9 +59,18 @@ const titleMap:Record<ModuleKey,{title:string;description:string;code:string}>={
 };
 const fmt=(minor:number)=>new Intl.NumberFormat('ar-EG',{style:'currency',currency:'EGP',maximumFractionDigits:0}).format((minor||0)/100);
 const date=(value:string)=>value?new Intl.DateTimeFormat('ar-EG',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value)):'—';
+const friendlySupabaseAuthError=(message:string)=>{
+  const value=message.toLowerCase();
+  if(value.includes('invalid api key')||value.includes('no api key')||value.includes('apikey')) return 'مفتاح Supabase غير صحيح. تأكد أن Project URL ومفتاح Publishable من نفس المشروع، وانسخ المفتاح كاملًا دون مسافات.';
+  if(value.includes('failed to fetch')||value.includes('network request failed')||value.includes('fetch failed')) return 'تعذر الاتصال بـ Supabase. افحص الإنترنت وDNS، ثم افتح رابط المشروع من المتصفح للتأكد أنه متاح.';
+  if(value.includes('redirect')&&(value.includes('not allowed')||value.includes('invalid'))) return 'رابط العودة غير مسموح. أضف رابط http://localhost:3000/auth/callback داخل Authentication → URL Configuration → Redirect URLs.';
+  if(value.includes('database error saving new user')||value.includes('database error creating new user')) return 'Supabase Auth فشل في حفظ المستخدم داخل قاعدة البيانات. راجع Authentication → Logs وتأكد من عدم وجود Trigger قديم يفشل عند إنشاء مستخدم.';
+  if(value.includes('email not confirmed')) return 'يجب تأكيد البريد الإلكتروني من الرسالة المرسلة إليك أولًا.';
+  return message;
+};
 
 export default function Dashboard(){
-  const [db,setDb]=useState<any>(null);const [profile,setProfile]=useState<Profile|null>(null);const [authReady,setAuthReady]=useState(false);const [login,setLogin]=useState({email:'',password:''});const [loginBusy,setLoginBusy]=useState(false);const [loginError,setLoginError]=useState('');
+  const [db,setDb]=useState<any>(null);const [profile,setProfile]=useState<Profile|null>(null);const [authReady,setAuthReady]=useState(false);const [login,setLogin]=useState({email:'',password:''});const [loginBusy,setLoginBusy]=useState(false);const [loginError,setLoginError]=useState('');const [registerMode,setRegisterMode]=useState(false);const [register,setRegister]=useState({fullName:'',email:'',password:'',confirm:''});const [registerMessage,setRegisterMessage]=useState('');const [registerError,setRegisterError]=useState('');const [bootstrapAllowed,setBootstrapAllowed]=useState<boolean|null>(null);const [profileSetupRequired,setProfileSetupRequired]=useState(false);const [profileSetupName,setProfileSetupName]=useState('');const [profileSetupError,setProfileSetupError]=useState('');const [profileSetupBusy,setProfileSetupBusy]=useState(false);
   const [active,setActive]=useState<ModuleKey>('overview');const [mobileOpen,setMobileOpen]=useState(false);const [search,setSearch]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');const [rows,setRows]=useState<any[]>([]);const [locations,setLocations]=useState<any[]>([]);const [variants,setVariants]=useState<any[]>([]);const [categories,setCategories]=useState<any[]>([]);const [branches,setBranches]=useState<any[]>([]);const [employees,setEmployees]=useState<any[]>([]);const [cashboxes,setCashboxes]=useState<any[]>([]);const [overview,setOverview]=useState({sales:0,invoices:0,models:0,customers:0,orders:0,stockUnits:0,pendingSync:0});
   const [modelForm,setModelForm]=useState({code:'',name:'',price:'',category:'',description:'',sizes:'S,M,L,XL',colors:'أسود,أبيض'});
   const [intakeForm,setIntakeForm]=useState({location:'',documentNo:'',variant:'',quantity:'1',reason:''});
@@ -77,8 +86,24 @@ export default function Dashboard(){
   const [expenseForm,setExpenseForm]=useState({branch:'',cashbox:'',category:'مصروفات تشغيلية',amount:'',description:''});
   const [showCreate,setShowCreate]=useState(false);const [filters,setFilters]=useState('all');
 
-  useEffect(()=>{const client=getSupabase();setDb(client);if(!client){setAuthReady(true);return;}client.auth.getSession().then(({data})=>{if(data.session)void loadProfile(client,data.session.user.id);else setAuthReady(true);});const {data:{subscription}}=client.auth.onAuthStateChange((_event,session)=>{if(session)void loadProfile(client,session.user.id);else {setProfile(null);setAuthReady(true);}});return()=>subscription.unsubscribe();},[]);
-  async function loadProfile(client:any,userId:string){const {data,error}=await client.from('profiles').select('id,company_id,branch_id,full_name,role').eq('id',userId).eq('active',true).single();if(error||!data){setLoginError('حساب الدخول غير مرتبط بملف مستخدم فعّال داخل الشركة.');setProfile(null);setAuthReady(true);return;}setProfile(data);setAuthReady(true);}
+  useEffect(()=>{const client=getSupabase();setDb(client);if(!client){setAuthReady(true);return;}client.auth.getSession().then(({data})=>{if(data.session)void loadProfile(client,data.session.user.id);else setAuthReady(true);}).catch(()=>setAuthReady(true));const {data:{subscription}}=client.auth.onAuthStateChange((_event,session)=>{if(session)window.setTimeout(()=>void loadProfile(client,session.user.id),0);else {setProfile(null);setAuthReady(true);}});return()=>subscription.unsubscribe();},[]);
+  useEffect(()=>{if(!db||profile)return;let active=true;db.rpc('can_bootstrap_first_admin').then(({data,error}:any)=>{if(active)setBootstrapAllowed(error?null:data===true)}).catch(()=>{if(active)setBootstrapAllowed(null)});return()=>{active=false}},[db,profile]);
+  async function loadProfile(client:any,userId:string){
+    let result=await client.from('profiles').select('id,company_id,branch_id,full_name,role').eq('id',userId).eq('active',true).maybeSingle();
+    let bootstrapIssue='';
+    if(!result.data&&!result.error){
+      const {data:userData,error:userError}=await client.auth.getUser();
+      if(userError) bootstrapIssue=userError.message;
+      const fullName=String(userData.user?.user_metadata?.full_name||'').trim();
+      if(fullName){
+        const {error:bootstrapError}=await client.rpc('bootstrap_first_admin',{p_full_name:fullName});
+        if(bootstrapError) bootstrapIssue=bootstrapError.message;
+        else result=await client.from('profiles').select('id,company_id,branch_id,full_name,role').eq('id',userId).eq('active',true).maybeSingle();
+      } else if(!bootstrapIssue){setProfileSetupRequired(true);setProfileSetupError('');setAuthReady(true);return;}
+    }
+    if(result.error||!result.data){const detail=result.error?.message||bootstrapIssue;setLoginError(detail ? `تعذر تجهيز ملف الإدارة: ${detail}` : 'حساب Auth موجود، لكن لا يوجد ملف موظف. تأكد من Migration 0013 وتأكيد البريد أو اطلب دعوة من السوبر أدمن.');setProfile(null);setAuthReady(true);return;}
+    setProfileSetupRequired(false);setProfileSetupError('');setLoginError('');setProfile(result.data);setAuthReady(true);
+  }
   const loadData=useCallback(async()=>{
     if(!db||!profile)return;setBusy(true);setError('');
     try{
@@ -110,8 +135,51 @@ export default function Dashboard(){
   },[db,profile,active]);
   useEffect(()=>{void loadData()},[loadData]);
 
-  async function signIn(e:FormEvent){e.preventDefault();if(!db)return;setLoginBusy(true);setLoginError('');const {error}=await db.auth.signInWithPassword({email:login.email,password:login.password});if(error)setLoginError('بيانات الدخول غير صحيحة أو الحساب غير مفعل.');setLoginBusy(false);}
-  async function signOut(){await db?.auth.signOut();setProfile(null);setRows([])}
+  async function signIn(e:FormEvent){
+    e.preventDefault();if(!db)return;setLoginBusy(true);setLoginError('');
+    try{const {error}=await db.auth.signInWithPassword({email:login.email.trim(),password:login.password});if(error){const message=error.message||'';setLoginError(message.toLowerCase().includes('invalid login')?'البريد الإلكتروني أو كلمة المرور غير صحيحة.':`تعذر تسجيل الدخول: ${friendlySupabaseAuthError(message)}`);}}
+    catch(error){setLoginError(error instanceof Error?error.message:'تعذر الاتصال بخدمة Supabase. راجع الرابط ومفتاح النشر واتصال الإنترنت.');}
+    finally{setLoginBusy(false);}
+  }
+  async function signUpFirstAdmin(e:FormEvent){
+    e.preventDefault();if(!db)return;setLoginBusy(true);setRegisterError('');setRegisterMessage('');
+    try{
+      if(register.fullName.trim().length<2)throw new Error('اكتب الاسم الكامل (حرفان على الأقل).');
+      if(register.password.length<10)throw new Error('كلمة المرور يجب ألا تقل عن 10 أحرف.');
+      if(register.password!==register.confirm)throw new Error('تأكيد كلمة المرور غير مطابق.');
+      const {data:bootstrapReady,error:statusError}=await db.rpc('can_bootstrap_first_admin');
+      if(statusError)throw new Error('لم يتم العثور على إعداد التهيئة في قاعدة البيانات. شغّل ملفات Migration حتى 0013_first_admin_bootstrap.sql ثم أعد المحاولة.');
+      if(bootstrapReady!==true)throw new Error('تم إنشاء حساب المدير الأول بالفعل. لا يمكن التسجيل العام؛ اطلب من السوبر أدمن دعوة حسابك من لوحة الإدارة.');
+      const {data,error}=await db.auth.signUp({email:register.email.trim(),password:register.password,options:{data:{full_name:register.fullName.trim()},emailRedirectTo:`${window.location.origin}/auth/callback`}});
+      if(error){const message=error.message||'تعذر إنشاء الحساب.';if(/signup.*disabled|signups.*not allowed/i.test(message))throw new Error('التسجيل بالبريد غير مفعّل في Supabase. افتح Authentication ثم Providers/Sign In وأفعِل Email Signups لإنشاء أول مدير.');if(/rate limit|email rate/i.test(message))throw new Error('تجاوزت حد إرسال رسائل التفعيل. انتظر قبل إعادة المحاولة أو اضبط SMTP مخصصًا من Supabase.');throw new Error(friendlySupabaseAuthError(message));}
+      if(data.user && Array.isArray(data.user.identities) && data.user.identities.length===0) throw new Error('هذا البريد مسجل بالفعل في Supabase. استخدم تسجيل الدخول أو أعد تعيين كلمة المرور من لوحة Supabase Auth.');
+      if(data.session){
+        const {error:profileError}=await db.rpc('bootstrap_first_admin',{p_full_name:register.fullName.trim()});
+        if(profileError)throw new Error(profileError.message.includes('FIRST_ADMIN_ALREADY_EXISTS')?'تم إعداد حساب المدير الأول بالفعل.':'تم إنشاء مستخدم Auth لكن تعذر إنشاء ملف المدير. تحقق من تطبيق Migration رقم 0013.');
+        setRegisterMessage('تم إنشاء حساب السوبر أدمن بنجاح. جارٍ فتح لوحة الإدارة…');
+        const {data:profileData}=await db.from('profiles').select('id,company_id,branch_id,full_name,role').eq('id',data.user?.id).eq('active',true).maybeSingle();
+        if(profileData){setProfile(profileData);setAuthReady(true);}
+      }else{
+        setRegisterMessage('تم إرسال رسالة تأكيد إلى بريدك الإلكتروني. افتح الرسالة من نفس الجهاز لإكمال تفعيل الحساب. بعد التأكيد سيُنشأ ملف السوبر أدمن تلقائيًا.');
+      }
+    }catch(error){setRegisterError(error instanceof Error?error.message:'تعذر إنشاء الحساب.');}
+    finally{setLoginBusy(false);}
+  }
+  async function resendSignupEmail(){if(!db||!register.email.trim())return;setLoginBusy(true);setRegisterError('');try{const {error}=await db.auth.resend({type:'signup',email:register.email.trim(),options:{emailRedirectTo:`${window.location.origin}/auth/callback`}});if(error)throw error;setRegisterMessage('تم طلب إعادة إرسال رسالة التأكيد. راجعي البريد الوارد ومجلد الرسائل غير المرغوب فيها.')}catch(error){setRegisterError(error instanceof Error?error.message:'تعذر إعادة إرسال رسالة التأكيد.')}finally{setLoginBusy(false)}}
+  async function completeFirstAdminProfile(e:FormEvent){
+    e.preventDefault();if(!db)return;const fullName=profileSetupName.trim();if(fullName.length<2){setProfileSetupError('اكتب الاسم الكامل (حرفان على الأقل).');return;}
+    setProfileSetupBusy(true);setProfileSetupError('');
+    try{
+      const {data:userData,error:userError}=await db.auth.getUser();if(userError||!userData.user)throw new Error('انتهت جلسة الدخول. سجّل الدخول مرة أخرى.');
+      const {error:bootstrapError}=await db.rpc('bootstrap_first_admin',{p_full_name:fullName});
+      if(bootstrapError){const raw=String(bootstrapError.message||'');if(raw.includes('EMAIL_NOT_CONFIRMED'))throw new Error('يجب تأكيد البريد الإلكتروني من رسالة Supabase أولًا، ثم تسجيل الدخول مرة أخرى.');if(raw.includes('FIRST_ADMIN_ALREADY_EXISTS'))throw new Error('تم إنشاء السوبر أدمن بالفعل. هذا الحساب غير مرتبط بملف موظف؛ اطلب دعوة من المدير الحالي.');if(raw.includes('RUN_DATABASE_MIGRATIONS_FIRST'))throw new Error('قاعدة البيانات غير مهيأة. طبّق Migrations من 0001 إلى 0014 ثم أعد المحاولة.');throw new Error(friendlySupabaseAuthError(raw));}
+      const {data:profileData,error:profileError}=await db.from('profiles').select('id,company_id,branch_id,full_name,role').eq('id',userData.user.id).eq('active',true).maybeSingle();
+      if(profileError||!profileData)throw new Error('تم تنفيذ التهيئة لكن تعذر قراءة ملف الإدارة. افحص سياسات RLS ثم أعد تحميل الصفحة.');
+      setProfileSetupRequired(false);setProfile(profileData);setAuthReady(true);setLoginError('');
+    }catch(error){setProfileSetupError(error instanceof Error?error.message:'تعذر استكمال إعداد المدير الأول.');}
+    finally{setProfileSetupBusy(false);}
+  }
+    async function signOut(){await db?.auth.signOut();setProfile(null);setRows([])}
   function notify(message:string){setSuccess(message);window.setTimeout(()=>setSuccess(''),4200)}
   async function runMutation(action:()=>Promise<any>,message:string){setBusy(true);setError('');try{const result=await action();if(result?.error)throw new Error(result.error.message||result.error);notify(message);setShowCreate(false);await loadData()}catch(e){setError(e instanceof Error?e.message:'تعذر تنفيذ العملية.')}finally{setBusy(false)}}
   const filtered=useMemo(()=>rows.filter((row:any)=>JSON.stringify(row).toLowerCase().includes(search.toLowerCase())),[rows,search]);
@@ -119,8 +187,9 @@ export default function Dashboard(){
   const groups=[...new Set(allowed.map(x=>x.group))];
 
   if(!authReady)return <div className="auth-stage"><div className="auth-card"><div className="auth-spinner"/>جارٍ التحقق من الجلسة…</div></div>;
-  if(!db)return <div className="auth-stage"><div className="auth-card config-card"><img src="/brand/logo-black.png" alt="BIGGEST"/><span className="eyebrow">ADMIN CONSOLE</span><h1>إعداد اتصال لوحة الإدارة</h1><p>أضيفي بيانات Supabase العامة في ملف البيئة الخاص بتطبيق الإدارة. لا تضعي مفتاح Service Role هنا.</p><code>NEXT_PUBLIC_SUPABASE_URL</code><code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code><small>بعد إعداد الملف وإعادة تشغيل التطوير ستظهر شاشة تسجيل الدخول.</small></div></div>;
-  if(!profile)return <div className="auth-stage"><motion.form className="auth-card" onSubmit={signIn} initial={{opacity:0,y:12}} animate={{opacity:1,y:0}}><img src="/brand/logo-black.png" alt="BIGGEST"/><span className="eyebrow">BIGGEST · RETAIL OPERATIONS</span><h1>تسجيل الدخول</h1><p>ادخلي إلى مساحة إدارة الشركة والفروع.</p><label>البريد الإلكتروني<input required type="email" value={login.email} onChange={e=>setLogin({...login,email:e.target.value})} placeholder="name@company.com"/></label><label>كلمة المرور<input required type="password" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})} placeholder="••••••••••"/></label>{loginError&&<div className="inline-error">{loginError}</div>}<button className="primary-action" disabled={loginBusy}>{loginBusy?'جارٍ التحقق…':'دخول آمن'} <ArrowLeft size={16}/></button><small>تتم المصادقة عبر Supabase Auth وتُحدد البيانات وفق صلاحية المستخدم في قاعدة البيانات.</small></motion.form></div>;
+  if(!db){const config=getSupabaseConfigStatus();return <div className="auth-stage"><div className="auth-card config-card"><img src="/brand/logo-black.png" alt="BIGGEST"/><span className="eyebrow">ADMIN CONSOLE · CONNECTION SETUP</span><h1>إعداد اتصال لوحة الإدارة</h1><p>لم يتمكن التطبيق من قراءة إعدادات Supabase. أنشئ الملف <b>apps/admin/.env.local</b> بجوار package.json داخل مجلد تطبيق الإدارة، ثم أعد تشغيل خادم التطوير.</p><div className="env-snippet"><div><b>Project URL</b><code>NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co</code></div><div><b>Publishable key</b><code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...</code></div><small>يمكن استخدام NEXT_PUBLIC_SUPABASE_ANON_KEY بدل PUBLISHABLE_KEY للمشاريع القديمة.</small></div><div className="inline-error">{config.reason==='missing-url'?'رابط المشروع غير موجود. انسخه من Supabase → Project Settings → API.':config.reason==='missing-key'?'مفتاح النشر غير موجود. استخدم Publishable key أو anon public key.':config.reason==='invalid-key'?'تم إدخال مفتاح سري (Secret / Service Role). استخدم Publishable أو anon public فقط.':'رابط Supabase غير صحيح؛ تأكد أنه يبدأ بـ https:// وينتهي بـ supabase.co.'}</div><small>لا تضع SUPABASE_SERVICE_ROLE_KEY أو أي Secret Key في هذا الملف أو داخل المتصفح.</small></div></div>}
+  if(profileSetupRequired&&!profile){return <div className="auth-stage"><motion.div className="auth-card auth-card-wide" initial={{opacity:0,y:12}} animate={{opacity:1,y:0}}><img src="/brand/logo-black.png" alt="BIGGEST"/><span className="eyebrow">ACCOUNT RECOVERY · FIRST ADMIN</span><h1>استكمال إعداد حساب المدير</h1><p>تم تسجيل الدخول بنجاح، لكن هذا الحساب لا يحتوي على ملف موظف. إذا لم يتم إنشاء سوبر أدمن بعد، يمكنك استكمال التهيئة بهذا الحساب بدل التسجيل مرة أخرى.</p>{bootstrapAllowed===true?<form onSubmit={completeFirstAdminProfile} className="auth-form"><label>الاسم الكامل<input required minLength={2} maxLength={100} value={profileSetupName} onChange={e=>setProfileSetupName(e.target.value)} placeholder="اسم المسؤول"/></label>{profileSetupError&&<div className="inline-error">{profileSetupError}</div>}<button className="primary-action" disabled={profileSetupBusy}>{profileSetupBusy?'جارٍ تجهيز الملف…':'استكمال إعداد السوبر أدمن'} <ArrowLeft size={16}/></button></form>:<div className="inline-error">{bootstrapAllowed===false?'يوجد سوبر أدمن بالفعل. اطلب من المدير الحالي إرسال دعوة لهذا الحساب.':'لم يتم التحقق من تهيئة قاعدة البيانات. تأكد من تطبيق Migration 0013 ثم أعد تحميل الصفحة.'}</div>}<button className="auth-switch" type="button" onClick={async()=>{await db?.auth.signOut();setProfileSetupRequired(false);setProfileSetupError('');setProfile(null);setLoginError('');setAuthReady(true)}}>تسجيل الخروج والعودة إلى الدخول</button></motion.div></div>}
+  if(!profile)return <div className="auth-stage"><motion.div className="auth-card auth-card-wide" initial={{opacity:0,y:12}} animate={{opacity:1,y:0}}><img src="/brand/logo-black.png" alt="BIGGEST"/><span className="eyebrow">BIGGEST · RETAIL OPERATIONS</span>{registerMode&&bootstrapAllowed!==false?<><h1>إنشاء حساب المدير الأول</h1><p>هذه الخطوة متاحة مرة واحدة فقط عند تجهيز النظام لأول مرة.</p><form onSubmit={signUpFirstAdmin} className="auth-form"><label>الاسم الكامل<input required minLength={2} maxLength={100} value={register.fullName} onChange={e=>setRegister({...register,fullName:e.target.value})} placeholder="اسم المسؤول"/></label><label>البريد الإلكتروني<input required type="email" value={register.email} onChange={e=>setRegister({...register,email:e.target.value})} placeholder="owner@biggest.com" autoComplete="email"/></label><label>كلمة المرور<input required type="password" minLength={10} value={register.password} onChange={e=>setRegister({...register,password:e.target.value})} placeholder="10 أحرف على الأقل" autoComplete="new-password"/></label><label>تأكيد كلمة المرور<input required type="password" minLength={10} value={register.confirm} onChange={e=>setRegister({...register,confirm:e.target.value})} placeholder="أعد كتابة كلمة المرور" autoComplete="new-password"/></label>{registerError&&<div className="inline-error">{registerError}</div>}{registerMessage&&<div className="inline-success">{registerMessage}</div>}{registerMessage.includes('رسالة تأكيد')&&<button className="auth-switch" type="button" onClick={resendSignupEmail} disabled={loginBusy}>إعادة إرسال رسالة التأكيد</button>}<button className="primary-action" disabled={loginBusy}>{loginBusy?'جارٍ إنشاء الحساب…':'إنشاء حساب السوبر أدمن'} <ArrowLeft size={16}/></button></form><button className="auth-switch" type="button" onClick={()=>{setRegisterMode(false);setRegisterError('');setRegisterMessage('')}}>لديك حساب بالفعل؟ تسجيل الدخول</button></>:<><h1>تسجيل الدخول</h1><p>ادخل إلى مساحة إدارة الشركة والفروع.</p><form onSubmit={signIn} className="auth-form"><label>البريد الإلكتروني<input required type="email" value={login.email} onChange={e=>setLogin({...login,email:e.target.value})} placeholder="name@company.com" autoComplete="username"/></label><label>كلمة المرور<input required type="password" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})} placeholder="••••••••••" autoComplete="current-password"/></label>{loginError&&<div className="inline-error">{loginError}</div>}<button className="primary-action" disabled={loginBusy}>{loginBusy?'جارٍ التحقق…':'دخول آمن'} <ArrowLeft size={16}/></button></form>{bootstrapAllowed===true&&<button className="auth-switch" type="button" onClick={()=>{setRegisterMode(true);setRegisterError('');setLoginError('')}}>أول مرة تستخدم النظام؟ إنشاء حساب المدير الأول</button>}{bootstrapAllowed===false&&<div className="inline-error">تم إنشاء حساب المدير الأول بالفعل. التسجيل العام مغلق للحماية؛ استخدم حسابك أو اطلب دعوة من السوبر أدمن.</div>}{bootstrapAllowed===null&&<small>تأكد من تطبيق Migration 0013 لتفعيل التهيئة الآمنة لأول مدير.</small>}<small>المصادقة عبر Supabase Auth، والوصول للبيانات من خلال ملفات المستخدم وسياسات RLS.</small></>}</motion.div></div>;
 
   const meta=titleMap[active];
   return <div className="admin-shell" dir="rtl">

@@ -6,8 +6,11 @@ release
 .env
 .env.*
 !.env.example
+!.env.local.example
 *.db
 *.db-wal
 *.db-shm
 coverage
 .DS_Store
+
+*.tsbuildinfo

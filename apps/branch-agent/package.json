@@ -1,6 +1,6 @@
 {
   "name": "@suite/branch-agent",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -8,7 +8,8 @@
     "dev": "pnpm build && electron .",
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
-    "package:win": "pnpm build && electron-builder --win nsis"
+    "package:win": "pnpm build && electron-builder --win nsis",
+    "lint": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",

@@ -1,1 +1,6 @@
-import type {MetadataRoute} from 'next';export default function robots():MetadataRoute.Robots{return {rules:{userAgent:'*',allow:'/'},sitemap:'https://store.example.com/sitemap.xml'}}
+import type { MetadataRoute } from 'next';
+
+// Admin pages are authenticated operational screens, never public search content.
+export default function robots(): MetadataRoute.Robots {
+  return { rules: [{ userAgent: '*', disallow: '/' }] };
+}

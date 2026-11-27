@@ -1,0 +1,5 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { photo } from '@/lib/catalog';
+export const metadata: Metadata = { title: 'من نحن', description: 'تعرفي على أسلوب BIGGEST واختياراتنا.' };
+export default function AboutPage(){return <main className="story-page content-page" dir="rtl"><div className="content-title"><span className="fashion-kicker">A LITTLE MORE YOU</span><h1>ملابس تشبهك،<br/>وترافق يومك.</h1><p>في BIGGEST نؤمن أن الأناقة تبدأ من اختيار القطع التي تمنحك راحة وثقة، لا من اتباع كل اتجاه.</p></div><div className="story-page-grid"><img src={photo('photo-1483985988355-763728e1935b',1400)} alt="BIGGEST fashion story"/><div><span className="fashion-kicker">OUR POINT OF VIEW</span><h2>أسلوب واضح، بلا تعقيد.</h2><p>نختار تشكيلات تجمع بين القصّات العملية والتفاصيل الهادئة. نهتم بأن تكون القطعة سهلة التنسيق وأن تشعري أنها مناسبة ليومك، من أول مرة ترتدينها.</p><p>نريد لتجربة التسوق أن تكون مباشرة وواضحة: صور وتفاصيل ومقاسات متاحة، ثم طريقة سهلة لإرسال الطلب ومتابعته.</p><Link href="/shop" className="fashion-button dark">اكتشفي المجموعة</Link></div></div></main>}

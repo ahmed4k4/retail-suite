@@ -1,0 +1,6 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
+export const metadata: Metadata = { title: 'مجموعات BIGGEST', description: 'اكتشفي مجموعات الملابس والفساتين والجاكيتات والإكسسوارات.' };
+const groups=[['clothing','ملابس','قطع يومية وتنسيقات أساسية'],['dresses','فساتين','اختيارات للمناسبات والإطلالات اليومية'],['jackets','جاكيتات','طبقات خارجية بتفاصيل مميزة'],['shirts','قمصان','قصات كلاسيكية وعصرية'],['trousers','بناطيل','قصات مريحة ومتنوعة'],['accessories','إكسسوارات','تفاصيل تكمل إطلالتك'],['sets','أطقم','تنسيقات متكاملة'],['tshirts','تيشيرتات','قطع أساسية لكل يوم']];
+export default function CollectionsPage(){return <main className="content-page collections-page" dir="rtl"><div className="content-title"><span className="fashion-kicker">CURATED EDITS</span><h1>اكتشفي المجموعات.</h1><p>اختاري المجموعة الأقرب لأسلوبك، واستكشفي القطع المتاحة.</p></div><div className="collections-grid">{groups.map(([slug,title,description],index)=><Link key={slug} href={`/collections/${slug}`} className="collection-tile"><small>0{index+1} · BIGGEST EDIT</small><h2>{title}</h2><p>{description}</p><span>اكتشفي المجموعة <ArrowLeft size={16}/></span></Link>)}</div></main>}

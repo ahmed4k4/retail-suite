@@ -5,7 +5,8 @@ import { createClient } from '@supabase/supabase-js';
 
 type Env = {
   SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  SUPABASE_SECRET_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   ADMIN_ORIGIN?: string;
   STORE_ORIGIN?: string;
   DEVICE_TOKEN_SECRET?: string;
@@ -20,7 +21,11 @@ type Env = {
 const app = new Hono<{ Bindings: Env }>();
 const requestTimes = new Map<string, number[]>();
 const ALLOWED_ORIGINS = (env: Env) => [env.ADMIN_ORIGIN, env.STORE_ORIGIN, 'http://localhost:3000', 'http://localhost:3001'].filter(Boolean);
-const dbFor = (env: Env) => createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const dbFor = (env: Env) => {
+  const secret = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!env.SUPABASE_URL || !secret) throw new Error('SUPABASE_SERVER_SECRET_MISSING');
+  return createClient(env.SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
+};
 const jsonError = (code: string, status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 503, message?: string) => ({ error: code, ...(message ? { message } : {}) });
 
 async function sha256Hex(value: string) {
@@ -235,7 +240,7 @@ app.get('/v1/store/catalog', async c => {
   let models: any[];
   try {
     models = await fetchAllRows(() => db.from('models')
-      .select('id,code,name,description,base_price_minor,categories(name),model_images(id,storage_key,alt,sort_order),variants(id,sku,size,color_code,color_name,barcode,active)')
+      .select('id,code,name,description,base_price_minor,created_at,categories(name),model_images(id,storage_key,alt,sort_order),variants(id,sku,size,color_code,color_name,barcode,active)')
       .eq('company_id', companyId).eq('active', true).order('created_at', { ascending: false }));
   } catch {
     return c.json(jsonError('CATALOG_UNAVAILABLE', 500), 500);
@@ -263,6 +268,7 @@ app.get('/v1/store/catalog', async c => {
     return {
       id: model.id, code: model.code, name: model.name, category: model.categories?.name || 'ملابس',
       priceMinor: Number(model.base_price_minor || 0), description: model.description || '', images: images.filter(Boolean),
+      badge: model.created_at && Date.now() - Date.parse(model.created_at) <= 30 * 86400000 ? 'وصل حديثًا' : undefined,
       variants: modelVariants,
     };
   }).filter((model: any) => model.variants.length && model.images.length);
@@ -315,6 +321,28 @@ app.post('/v1/store/orders', async c => {
   return c.json({ ok: true, orderId: order.id, orderNo: order.order_no, totalMinor: Number(order.total_minor), status: order.status, whatsappUrl }, 201);
 });
 
+// Guest order tracking: possession of both the order number and the normalized
+// customer phone is required. The endpoint returns no address or other PII.
+app.post('/v1/store/order-status', async c => {
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  if (!hitRateLimit(`order-track:${ip}`, 8, 60_000)) return c.json(jsonError('RATE_LIMITED', 429, 'محاولات كثيرة. انتظري قليلًا ثم حاولي مرة أخرى.'), 429);
+  if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'خدمة متابعة الطلب غير مهيأة.'), 503);
+  const schema = z.object({ orderNo: z.string().trim().min(6).max(40), phone: z.string().trim().min(8).max(30) }).strict();
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(jsonError('INVALID_TRACKING_REQUEST', 400, 'أدخلي رقم الطلب ورقم الموبايل بشكل صحيح.'), 400);
+  const phone = normalizeEgyptPhone(parsed.data.phone);
+  if (normalizeDigits(phone).length < 11 || normalizeDigits(phone).length > 13) return c.json(jsonError('INVALID_PHONE', 400, 'رقم الموبايل غير صحيح.'), 400);
+  const db = dbFor(c.env);
+  const { data, error } = await db.from('online_orders')
+    .select('id,order_no,status,total_minor,created_at,reserved_until,customers!inner(phone_normalized)')
+    .eq('company_id', c.env.STORE_COMPANY_ID)
+    .eq('order_no', parsed.data.orderNo.trim().toUpperCase())
+    .eq('customers.phone_normalized', phone)
+    .maybeSingle();
+  if (error) return c.json(jsonError('TRACKING_UNAVAILABLE', 503, 'تعذر الوصول إلى بيانات الطلب الآن.'), 503);
+  if (!data) return c.json(jsonError('ORDER_NOT_FOUND', 404, 'لم يتم العثور على طلب يطابق رقم الطلب ورقم الموبايل.'), 404);
+  return c.json({ ok: true, orderNo: data.order_no, status: data.status, totalMinor: Number(data.total_minor), createdAt: data.created_at, reservedUntil: data.reserved_until });
+});
 
 app.get('/v1/sync/bootstrap', async c => {
   const deviceId = c.req.query('deviceId');

@@ -3,9 +3,10 @@
 ## Supabase
 
 1. Create a project and configure Auth redirect URLs.
-2. Link CLI and apply migrations.
-3. Configure RLS and test using non-owner users. Never ship service role to the browser.
-4. Set API secrets in Cloudflare Worker secrets, not in source control.
+2. After installing dependencies, run `pnpm exec supabase login` and `pnpm exec supabase link --project-ref YOUR_PROJECT_REF`.
+3. Review the remote plan with `pnpm exec supabase db push --dry-run --remote`, then run `pnpm db:push` to sync and apply the migrations to the linked remote project. CLI v3 defaults `db push` to the local stack, so this repository passes `--remote` explicitly; do not remove it.
+4. Configure RLS and test using non-owner users. Never ship service role to the browser.
+5. Set API secrets in Cloudflare Worker secrets, not in source control.
 
 ## Cloudflare
 
@@ -13,7 +14,7 @@ Deploy the Worker with `pnpm --filter @suite/api deploy` (the Wrangler script is
 
 ## Product media
 
-The Admin image uploader sends a Supabase-authenticated multipart request to `/v1/admin/models/:modelId/images`. It accepts JPG, PNG and WebP, up to 6 MB, and checks the file signature on the Worker. The Worker writes the image to R2 and stores only the object key in `model_images`. For local development, create the R2 bucket and set `R2_PUBLIC_URL` in `apps/api/.dev.vars`; set `NEXT_PUBLIC_R2_PUBLIC_URL` in the root `.env` before starting the Admin app. The public domain must serve the bucket objects without changing the stored key paths.
+The Admin image uploader sends a Supabase-authenticated multipart request to `/v1/admin/models/:modelId/images`. It accepts JPG, PNG and WebP, up to 6 MB, and checks the file signature on the Worker. The Worker writes the image to R2 and stores only the object key in `model_images`. For local development, create the R2 bucket and set `R2_PUBLIC_URL` in `apps/api/.dev.vars`; set `NEXT_PUBLIC_R2_PUBLIC_URL` in `apps/admin/.env.local` before starting the Admin app. The public domain must serve the bucket objects without changing the stored key paths.
 
 ## Branch Windows package
 
@@ -23,16 +24,29 @@ Each physical till needs its own `BRANCH_ID`, `BRANCH_LOCATION_ID`, `BRANCH_DEVI
 
 Run Server Agent under a dedicated least-privilege Windows service account. Configure `LOCAL_DATABASE_URL`, `PG_DUMP_PATH`, `SERVER_API_TOKEN` (32+ random characters) and `BACKUP_ENCRYPTION_KEY` (32+ random characters). Use a separate data disk and a separate backup disk; enable BitLocker. Verify restore monthly. Current Server Agent backups a configured local PostgreSQL instance; it is not yet a full automatic cloud-to-local replication engine.
 
+## Supabase API keys
+
+The browser apps use `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or the legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY`). The Worker uses `SUPABASE_SECRET_KEY` (`sb_secret_...`) and supports `SUPABASE_SERVICE_ROLE_KEY` only as a legacy fallback. The code uses the current stable Supabase JS v2 SDK line. Never pass the server secret to the browser.
+
 ## First super-admin user
 
-The bootstrap migration creates the BIGGEST company, a generic main branch, warehouse/branch/online locations, the initial code template and default feature flags. It intentionally does not invent an Auth user. Create the owner's account in Supabase Auth, then insert a matching `public.profiles` row using that exact Auth UUID, the seeded company UUID `10000000-0000-4000-8000-000000000001`, and `role='super_admin'`. Add real branches, branch locations, cashboxes, device registrations, hashed device tokens and offline quotas before enrolling a branch machine. Never use the demo MAIN branch as a production branch without confirming its identity.
+The bootstrap migration creates the BIGGEST company, a generic main branch, warehouse/branch/online locations, the initial code template and default feature flags. Migration `0013_first_admin_bootstrap.sql` adds a safe, one-time first-owner flow: create the account from the Admin login screen after migrations are applied. It creates the matching `profiles` row against the seeded BIGGEST company. It does not expose the service-role key to the browser. After the first Super Admin exists, public registration is closed; create employees through the staff-invitation flow. See `docs/ADMIN-SUPABASE-SETUP.md` for exact steps, environment-file location and Auth email settings.
 
-For local Worker development, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`. Store the Supabase service-role key only in this Worker secret file or Cloudflare secret storage.
+The migration set is kept in `packages/database/migrations`. The `pnpm db:push` script runs `pnpm db:sync` to copy SQL files into `supabase/migrations`, then invokes `supabase db push --remote` against the linked hosted project. Apply to an empty staging project first. Add real branches, branch locations, cashboxes, device registrations, hashed device tokens and offline quotas before enrolling a branch machine. Never use the demo MAIN branch as a production branch without confirming its identity.
+
+For local Worker development, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`. Use `SUPABASE_SECRET_KEY` (`sb_secret_...`) only in this Worker secret file or Cloudflare secret storage. `SUPABASE_SERVICE_ROLE_KEY` remains supported for legacy projects only.
 
 ## Local development commands
 
-Run `corepack enable`, `corepack prepare pnpm@10.20.0 --activate`, and `pnpm install` from the repository root. Use separate terminals for `pnpm dev:api`, `pnpm dev:admin`, `pnpm dev:store`, `pnpm dev:branch`, and `pnpm dev:server`. The Worker reads `apps/api/.dev.vars`; browser apps read the root `.env`. Electron packaging and its SQLite native module must be built/tested on the target Windows architecture.
+Run `corepack enable`, `corepack prepare pnpm@10.20.0 --activate`, and `pnpm install` from the repository root. Create `apps/admin/.env.local` and `apps/store/.env.local` from their respective `.env.local.example` files. Add `NEXT_PUBLIC_R2_PUBLIC_URL` to the Admin file when product images are configured. The Next.js apps read environment variables from their own app folder. The Worker reads `apps/api/.dev.vars`. Use separate terminals for `pnpm dev:api`, `pnpm dev:admin`, `pnpm dev:store`, `pnpm dev:branch`, and `pnpm dev:server`. Electron packaging and its SQLite native module must be built/tested on the target Windows architecture.
 
 ## Migration application and release gate
 
-The repository currently includes migrations `0001_core.sql` through `0012_atomic_product_catalog.sql`. Apply them to an empty staging project first, not directly to production. Exercise each role and every sensitive RPC, then run inventory concurrency, order idempotency, offline event replay, backup decryption and restore tests. The source archive has not been applied to a live database or signed/built on Windows.
+The repository currently includes migrations `0001_core.sql` through `0014_store_order_tracking.sql`. Apply them to an empty staging project first, not directly to production. Exercise each role and every sensitive RPC, then run inventory concurrency, order idempotency, offline event replay, backup decryption and restore tests. The source archive has not been applied to a live database or signed/built on Windows.
+
+
+## Storefront public configuration
+
+Copy `apps/store/.env.local.example` to `apps/store/.env.local`. Set `NEXT_PUBLIC_API_URL` to the deployed Worker URL and `NEXT_PUBLIC_STORE_URL` to the final HTTPS store domain. Set only the official brand WhatsApp/Instagram/Facebook/TikTok URLs; blank values are intentionally hidden rather than displaying fake contact accounts. In Worker secrets, configure `STORE_WHATSAPP_NUMBER` without a plus sign if you want the successful checkout to open the brand WhatsApp conversation. Do not publish the example phone number or the localhost URL.
+
+The public catalogue requires real model photos in R2, valid active variants and stock in the selected policy locations. If no image is uploaded to a model, the Worker may omit that model from the live catalogue. Preview products are only fallback design data and cannot be purchased.

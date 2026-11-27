@@ -24,8 +24,16 @@ export default function AuthCallbackPage() {
       const code = params.get('code');
       if (tokenHash && (type === 'invite' || type === 'recovery' || type === 'signup' || type === 'email')) {
         const { error: verifyError } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
-        if (verifyError) { if (active) setError('الرابط غير صالح أو انتهت صلاحيته. اطلب دعوة جديدة من مدير النظام.'); return; }
-        if (active) { setReady(true); setStatus('تم التحقق. أنشئ كلمة مرور لحسابك.'); }
+        if (verifyError) { if (active) setError('الرابط غير صالح أو انتهت صلاحيته. اطلب رابط تحقق جديدًا.'); return; }
+        if (!active) return;
+        // A normal sign-up already has a password. Invite/recovery links need the user
+        // to choose one. Redirecting sign-up lets the dashboard create the first profile.
+        if (type === 'invite' || type === 'recovery') {
+          setReady(true);
+          setStatus('تم التحقق. أنشئ كلمة مرور لحسابك.');
+        } else {
+          router.replace('/');
+        }
         return;
       }
       if (code) {
