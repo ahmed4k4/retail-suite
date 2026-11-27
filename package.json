@@ -1,0 +1,5 @@
+{
+  "name":"retail-operations-suite","version":"2.1.0","private":true,"packageManager":"pnpm@10.20.0",
+  "scripts":{"dev":"pnpm --parallel --filter @suite/admin --filter @suite/store --filter @suite/api dev","dev:admin":"pnpm --filter @suite/admin dev","dev:store":"pnpm --filter @suite/store dev","dev:api":"pnpm --filter @suite/api dev","dev:branch":"pnpm --filter @suite/branch-agent dev","dev:server":"pnpm --filter @suite/server-agent dev","build":"pnpm -r build","lint":"pnpm -r lint","test":"pnpm -r test","db:push":"supabase db push","db:reset":"supabase db reset","skills:install":"node scripts/install-skills.mjs"},
+  "devDependencies":{"typescript":"^5.8.3","tsx":"^4.19.4","vitest":"^3.2.4"}
+}
