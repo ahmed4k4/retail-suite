@@ -70,6 +70,29 @@ for (const duplicates of seenContent.values()) {
   if (!isApprovedBrandAsset) failures.push(`محتوى مكرر في ملفات مستقلة: ${duplicates.join(' | ')}`);
 }
 
+// Focused Windows/runtime regression checks for the repaired application paths.
+const accountPage = await readFile(path.join(root, 'apps/store/src/app/account/page.tsx'), 'utf8').catch(() => '');
+const accountLayout = await readFile(path.join(root, 'apps/store/src/app/account/layout.tsx'), 'utf8').catch(() => '');
+if (!accountPage.startsWith("'use client';")) failures.push("apps/store/src/app/account/page.tsx must begin with 'use client';");
+if (/export\s+const\s+metadata/.test(accountPage)) failures.push('Account Client Component must not export metadata.');
+if (!/export\s+const\s+metadata/.test(accountLayout)) failures.push('Account Server Layout must own route metadata.');
+
+const dashboardSource = await readFile(path.join(root, 'apps/admin/src/components/dashboard.tsx'), 'utf8').catch(() => '');
+const panelsSource = await readFile(path.join(root, 'apps/admin/src/components/dashboard-panels.tsx'), 'utf8').catch(() => '');
+const requiredPanels = ['Intake', 'Stock', 'Customers', 'Transfers', 'Sales', 'Returns', 'Orders', 'Branches', 'Quotas', 'Attendance', 'Shifts', 'Finance', 'Reports', 'Permissions', 'Audit'];
+for (const name of requiredPanels) {
+  if (!new RegExp(`\\b${name}\\b`).test(dashboardSource) || !new RegExp(`export\\s+function\\s+${name}\\b`).test(panelsSource)) {
+    failures.push(`Dashboard panel ${name} is missing or not exported from dashboard-panels.tsx.`);
+  }
+}
+const branchPackage = JSON.parse(await readFile(path.join(root, 'apps/branch-agent/package.json'), 'utf8'));
+if (branchPackage.scripts?.dev !== 'node scripts/dev.cjs') failures.push('Branch Agent dev script must use the PowerShell-safe Node runner.');
+if (!branchPackage.scripts?.['repair:electron']) failures.push('Branch Agent is missing its Electron repair script.');
+const branchRunner = await readFile(path.join(root, 'apps/branch-agent/scripts/dev.cjs'), 'utf8').catch(() => '');
+if (!branchRunner.includes("['run', 'build']") || !branchRunner.includes("['exec', 'electron', '.']")) failures.push('Branch Agent dev runner does not build TypeScript before launching Electron.');
+const serverAgent = await readFile(path.join(root, 'apps/server-agent/src/index.ts'), 'utf8').catch(() => '');
+if (!serverAgent.includes('resolvePgDumpExecutable') || !serverAgent.includes("error.code === 'ENOENT'")) failures.push('Server Agent must detect pg_dump and handle ENOENT.');
+
 for (const required of [
   'apps/admin/public/brand/brand-mark.png',
   'apps/store/public/brand/brand-mark.png',

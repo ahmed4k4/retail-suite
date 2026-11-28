@@ -1,4 +1,4 @@
-# BIGGEST Retail Suite 2.4.0
+# BIGGEST Retail Suite 2.4.1
 
 نظام متكامل لإدارة نشاط الملابس متعدد الفروع، مع لوحة الإدارة والمتجر الإلكتروني ونقطة بيع محلية لكل فرع وخدمة نسخ احتياطي مستقلة. أعيد بناء المشروع من الصفر؛ ملفات الهوية فقط من النسخة القديمة موجودة في `assets/brand`.
 
@@ -66,3 +66,8 @@ pnpm dev:server  # Local backup service
 - لا يحتوي المتجر على كتالوج أو مخزون تجريبي ثابت. كتالوج المنتجات والصور والأسعار والتوفر تُقرأ من Supabase وR2 عبر API. يلزم إدخال منتجات BIGGEST الحقيقية ورفع صورها الأصلية أو المرخصة. لا يتم نسخ صور أو أسعار أو أوصاف من متاجر منافسة.
 - في الإنتاج، `NEXT_PUBLIC_STORE_URL` إلزامي ويجب أن يكون HTTPS؛ يمنع التطبيق بناء canonical أو sitemap على localhost.
 - راجع `docs/STOREFRONT-CONTENT-MANAGEMENT.md` قبل إدخال محتوى المتجر ونشر أول موديل.
+
+
+## إصلاحات Windows ومسارات التطوير
+
+تم فصل Metadata الخاصة بمسار `/account` إلى Server Layout، وأصبحت الصفحة نفسها Client Component. تستورد لوحة الإدارة جميع الوحدات التشغيلية من `apps/admin/src/components/dashboard-panels.tsx`. يعالج Server Agent غياب `pg_dump` برسالة واضحة ويبحث في `PATH` ومسارات PostgreSQL القياسية في Windows، ويمكن تثبيت مساره عبر `PG_DUMP_PATH`. لإصلاح Electron وبناء نقطة البيع وتشغيل اختبار النسخ الاحتياطي اتبع الأوامر خطوة بخطوة في `docs/WINDOWS-DEVELOPMENT-TROUBLESHOOTING.md`.

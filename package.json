@@ -1,6 +1,6 @@
 {
   "name": "retail-operations-suite",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "private": true,
   "packageManager": "pnpm@10.20.0",
   "scripts": {
@@ -24,5 +24,14 @@
     "tsx": "^4.19.4",
     "vitest": "^3.2.4",
     "supabase": "3.4.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@swc/core",
+      "better-sqlite3",
+      "electron",
+      "esbuild",
+      "sharp"
+    ]
   }
 }

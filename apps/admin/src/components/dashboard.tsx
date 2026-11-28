@@ -11,6 +11,10 @@ import {
   ShoppingCart, Store, Truck, Users, Wallet, Wifi, WifiOff, X
 } from 'lucide-react';
 import { getSupabase, getSupabaseConfigStatus } from '@/lib/supabase';
+import {
+  Attendance, Audit, Branches, Customers, Finance, Intake, Orders, Permissions,
+  Quotas, Reports, Returns, Sales, Shifts, Stock, Transfers,
+} from './dashboard-panels';
 
 type Profile = { id:string; company_id:string; branch_id:string|null; full_name:string; role:string };
 type ModuleKey = 'overview'|'models'|'labels'|'intake'|'stock'|'transfers'|'sales'|'returns'|'orders'|'customers'|'branches'|'quotas'|'attendance'|'shifts'|'finance'|'reports'|'permissions'|'audit'|'settings';
@@ -100,7 +104,7 @@ export default function Dashboard(){
       if(error)throw error;
       loadFromSession(data.session);
     }).catch((error:any)=>{if(!disposed){setLoginError(`تعذر استعادة جلسة الدخول: ${friendlySupabaseAuthError(error?.message||'')}`);setAuthReady(true);}});
-    const {data:{subscription}}=client.auth.onAuthStateChange((_event,session)=>loadFromSession(session));
+    const {data:{subscription}}=client.auth.onAuthStateChange((_event: string, session: any)=>loadFromSession(session));
     return()=>{disposed=true;subscription.unsubscribe();};
   },[]);
   async function loadProfile(client:any,user:any){
@@ -193,7 +197,7 @@ export default function Dashboard(){
       {active==='orders'&&<Orders rows={filtered} db={db} onRefresh={loadData} notify={notify}/>}
       {active==='branches'&&<Branches rows={filtered} employees={employees} branches={branches} currentRole={profile.role} busy={busy} showCreate={showCreate} form={branchForm} setForm={setBranchForm} staffForm={staffForm} setStaffForm={setStaffForm} onClose={()=>setShowCreate(false)} onSave={()=>runMutation(()=>db.rpc('create_company_branch',{p_code:branchForm.code,p_name:branchForm.name}),'تم إنشاء الفرع ومخزن الفرع الافتراضي.')} onInvite={()=>runMutation(async()=>{const {data}=await db.auth.getSession();const response=await fetch(`${process.env.NEXT_PUBLIC_API_URL||'http://localhost:8787'}/v1/admin/staff/create`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session?.access_token||''}`},body:JSON.stringify({email:staffForm.email,fullName:staffForm.fullName,password:staffForm.password,role:staffForm.role,branchId:staffForm.branchId||null})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.message||result.error||'تعذر إنشاء حساب الموظف.');setStaffForm({email:'',fullName:'',password:'',role:'cashier',branchId:''});return result},'تم إنشاء الحساب وتأكيد البريد دون إرسال أي رسالة.')} />}
       {active==='quotas'&&<Quotas rows={filtered} branches={branches} variants={variants} form={quotaForm} setForm={setQuotaForm} showCreate={showCreate} busy={busy} onClose={()=>setShowCreate(false)} onSave={()=>runMutation(()=>{const days=Math.min(30,Math.max(1,Number(quotaForm.days)||7));return db.rpc('provision_branch_offline_quota',{p_branch:quotaForm.branch,p_lines:[{variantId:quotaForm.variant,quantity:Number(quotaForm.quantity)}],p_valid_until:new Date(Date.now()+days*86400000).toISOString()})},'تم تخصيص حصة البيع دون اتصال للفرع.')} />}
-      {active==='attendance'&&<Attendance rows={filtered} employees={[]} form={attendanceForm} setForm={setAttendanceForm} showCreate={showCreate} db={db} onClose={()=>setShowCreate(false)} onSave={()=>runMutation(()=>db.rpc('record_attendance',{p_employee:attendanceForm.employee,p_event_type:attendanceForm.event,p_occurred_at:new Date().toISOString(),p_clock_source:attendanceForm.source,p_reason:attendanceForm.reason||null}),'تم تسجيل حدث الحضور.')} />}
+      {active==='attendance'&&<Attendance rows={filtered} employees={employees} form={attendanceForm} setForm={setAttendanceForm} showCreate={showCreate} db={db} onClose={()=>setShowCreate(false)} onSave={()=>runMutation(()=>db.rpc('record_attendance',{p_employee:attendanceForm.employee,p_event_type:attendanceForm.event,p_occurred_at:new Date().toISOString(),p_clock_source:attendanceForm.source,p_reason:attendanceForm.reason||null}),'تم تسجيل حدث الحضور.')} />}
       {active==='shifts'&&<Shifts rows={filtered}/>}
       {active==='finance'&&<Finance rows={filtered} branches={branches} cashboxes={cashboxes} form={expenseForm} setForm={setExpenseForm} showCreate={showCreate} busy={busy} onClose={()=>setShowCreate(false)} onSave={()=>runMutation(()=>db.rpc('create_expense',{p_branch:expenseForm.branch||null,p_cashbox:expenseForm.cashbox||null,p_category:expenseForm.category,p_amount_minor:Math.round(Number(expenseForm.amount)*100),p_description:expenseForm.description}), 'تم تسجيل المصروف؛ وتم خصمه من الخزنة المحددة إذا تم اختيارها.')} />}
       {active==='reports'&&<Reports rows={rows} branches={branches}/>}

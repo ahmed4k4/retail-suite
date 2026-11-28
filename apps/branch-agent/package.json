@@ -1,14 +1,16 @@
 {
   "name": "@suite/branch-agent",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "private": true,
   "type": "module",
   "main": "main.cjs",
   "scripts": {
-    "dev": "pnpm build && electron .",
+    "dev": "node scripts/dev.cjs",
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
-    "package:win": "pnpm build && electron-builder --win nsis",
+    "repair:electron": "node ./node_modules/electron/install.js",
+    "rebuild:native": "electron-builder install-app-deps",
+    "package:win": "node scripts/package-win.cjs",
     "lint": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

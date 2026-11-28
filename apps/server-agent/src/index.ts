@@ -50,12 +50,67 @@ function encryptionKey(): Buffer {
   return crypto.createHash('sha256').update(backupSecret, 'utf8').digest();
 }
 
+function isFile(filePath: string): boolean {
+  try { return fs.statSync(filePath).isFile(); } catch { return false; }
+}
+
+function resolvePgDumpExecutable(): string {
+  const configured = (process.env.PG_DUMP_PATH || '').trim().replace(/^(["'])(.*)\1$/, '$2');
+  const executableNames = process.platform === 'win32' ? ['pg_dump.exe', 'pg_dump'] : ['pg_dump'];
+
+  if (configured) {
+    const hasPath = path.isAbsolute(configured) || configured.includes('/') || configured.includes('\\');
+    if (hasPath) {
+      if (isFile(configured)) return configured;
+      throw new Error(`لم يتم العثور على pg_dump في المسار المحدد بواسطة PG_DUMP_PATH: ${configured}. تحقق من وجود الملف وصلاحية الوصول إليه.`);
+    }
+    const names = process.platform === 'win32' && !/\.exe$/i.test(configured) ? [configured, `${configured}.exe`] : [configured];
+    for (const directory of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      for (const name of names) {
+        const candidate = path.join(directory.replace(/^"|"$/g, ''), name);
+        if (isFile(candidate)) return candidate;
+      }
+    }
+    if (configured !== 'pg_dump' && configured !== 'pg_dump.exe') {
+      throw new Error(`PG_DUMP_PATH مضبوط على الأمر "${configured}" لكنه غير موجود في PATH. ضع المسار الكامل إلى pg_dump.exe أو أضف مجلد PostgreSQL\\bin إلى PATH.`);
+    }
+  }
+
+  for (const directory of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    for (const name of executableNames) {
+      const candidate = path.join(directory.replace(/^"|"$/g, ''), name);
+      if (isFile(candidate)) return candidate;
+    }
+  }
+
+  if (process.platform === 'win32') {
+    const roots = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter((value): value is string => !!value);
+    const versions = ['18', '17', '16', '15', '14', '13', '12'];
+    for (const rootPath of [...new Set(roots)]) {
+      for (const version of versions) {
+        const candidate = path.join(rootPath, 'PostgreSQL', version, 'bin', 'pg_dump.exe');
+        if (isFile(candidate)) return candidate;
+      }
+    }
+  }
+
+  throw new Error(
+    process.platform === 'win32'
+      ? 'أداة pg_dump غير موجودة. ثبّت PostgreSQL Command Line Tools، أو أضف مجلد C:\\Program Files\\PostgreSQL\\<version>\\bin إلى PATH، أو عيّن PG_DUMP_PATH إلى المسار الكامل للملف pg_dump.exe ثم أعد تشغيل Server Agent.'
+      : 'أداة pg_dump غير موجودة. ثبّت PostgreSQL client tools وأضف pg_dump إلى PATH أو عيّن PG_DUMP_PATH إلى المسار الكامل للأداة.'
+  );
+}
+
 function pgDump(): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     if (!databaseUrl) return reject(new Error('LOCAL_DATABASE_URL is not configured.'));
     let parsed: URL;
     try { parsed = new URL(databaseUrl); } catch { return reject(new Error('LOCAL_DATABASE_URL is invalid.')); }
     if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) return reject(new Error('LOCAL_DATABASE_URL must use PostgreSQL.'));
+
+    let executable: string;
+    try { executable = resolvePgDumpExecutable(); }
+    catch (error) { return reject(error); }
 
     const args = [
       '--format=custom', '--no-owner', '--no-acl',
@@ -64,17 +119,33 @@ function pgDump(): Promise<Buffer> {
       '--username', decodeURIComponent(parsed.username),
       '--dbname', decodeURIComponent(parsed.pathname.replace(/^\//, '')),
     ];
-    const child = spawn(process.env.PG_DUMP_PATH || 'pg_dump', args, {
+    const child = spawn(executable, args, {
       windowsHide: true,
-      env: { ...process.env, PGPASSWORD: decodeURIComponent(parsed.password), PGSSLMODE: parsed.searchParams.get('sslmode') || process.env.PGSSLMODE || 'prefer' },
+      env: {
+        ...process.env,
+        PGPASSWORD: parsed.password ? decodeURIComponent(parsed.password) : (process.env.PGPASSWORD || ''),
+        PGSSLMODE: parsed.searchParams.get('sslmode') || process.env.PGSSLMODE || 'prefer',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const chunks: Buffer[] = [];
     let stderr = '';
+    let settled = false;
+    const fail = (error: Error) => { if (settled) return; settled = true; reject(error); };
     child.stdout.on('data', data => chunks.push(Buffer.from(data)));
     child.stderr.on('data', data => { stderr += data.toString(); });
-    child.once('error', reject);
-    child.once('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(stderr.trim() || `pg_dump exited with code ${code}`)));
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        fail(new Error('تعذر تشغيل pg_dump لأن Windows لم يعثر على الملف التنفيذي. راجع PG_DUMP_PATH وتأكد من تثبيت PostgreSQL Client Tools ثم أعد تشغيل خدمة النسخ الاحتياطي.'));
+        return;
+      }
+      fail(new Error(`فشل تشغيل pg_dump: ${error.message}`));
+    });
+    child.once('close', code => {
+      if (settled) return;
+      if (code === 0) { settled = true; resolve(Buffer.concat(chunks)); return; }
+      fail(new Error(stderr.trim() || `pg_dump exited with code ${code ?? 'unknown'}`));
+    });
   });
 }
 
@@ -160,8 +231,12 @@ app.get('/health', async (_req, res) => {
     try { await pool.query('select 1'); databaseOk = true; } catch { databaseOk = false; }
   }
   const disk = fs.statfsSync(root);
+  let backupTool: { available: boolean; executable?: string; error?: string };
+  try { backupTool = { available: true, executable: resolvePgDumpExecutable() }; }
+  catch (error) { backupTool = { available: false, error: error instanceof Error ? error.message : 'pg_dump غير متاح.' }; }
   res.status(databaseOk || !pool ? 200 : 503).json({
     ok: databaseOk || !pool,
+    backupTool,
     hostname: os.hostname(),
     dataPath: root,
     backupPath: backupDir,

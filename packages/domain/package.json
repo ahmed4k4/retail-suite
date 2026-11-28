@@ -1,6 +1,6 @@
 {
   "name": "@suite/domain",
-  "version": "2.2.1",
+  "version": "2.4.1",
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
