@@ -40,7 +40,7 @@ pnpm exec supabase db push --dry-run --remote
 pnpm db:push
 ```
 
-راجع نتيجة `dry-run` قبل تطبيقها. يجب أن تكون migrations من 0001 إلى 0016 مطبقة على نفس مشروع Supabase الذي يشير إليه `.env.local`. Migration 0015 تمنح `authenticated` صلاحيات الجدول اللازمة مع استمرار RLS، وMigration 0016 تغلق bootstrap القديم من المتصفح؛ لا تعطّل RLS.
+راجع نتيجة `dry-run` قبل تطبيقها. يجب أن تكون migrations من 0001 إلى 0020 مطبقة على نفس مشروع Supabase الذي يشير إليه `.env.local`. Migration 0015 تمنح `authenticated` صلاحيات الجدول اللازمة مع استمرار RLS، وMigration 0016 تغلق bootstrap القديم من المتصفح؛ لا تعطّل RLS.
 
 ## 3. إنشاء أول Super Admin يدويًا دون بريد
 

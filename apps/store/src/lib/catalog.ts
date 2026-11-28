@@ -1,27 +1,66 @@
-export type Variant = { id: string; sku: string; size: string; color: string; colorCode?: string; available?: number; priceMinor?: number };
-export type Product = { id: string; code: string; name: string; category: string; priceMinor: number; compareAtMinor?: number; description: string; images: string[]; badge?: string; variants: Variant[] };
+export type Variant = {
+  id: string;
+  sku: string;
+  size: string;
+  color: string;
+  colorCode?: string;
+  available?: number;
+  priceMinor?: number;
+};
+
+export type Product = {
+  id: string;
+  slug: string;
+  code: string;
+  name: string;
+  category: string;
+  categorySlug: string;
+  categoryDescription?: string;
+  priceMinor: number;
+  compareAtMinor?: number;
+  description: string;
+  images: string[];
+  badge?: string;
+  featured?: boolean;
+  isNewArrival?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  variants: Variant[];
+};
+
+export type StoreCategory = { slug: string; name: string; description?: string; imageUrl?: string; updatedAt?: string };
 export type CartLine = { product: Product; variant: Variant; quantity: number };
 export const money = (minor: number) => new Intl.NumberFormat('ar-EG', { style: 'currency', currency: 'EGP', maximumFractionDigits: 0 }).format(minor / 100);
-export const photo = (id: string, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
 export const slugify = (value: string) => value.trim().toLocaleLowerCase('ar').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
-export const categorySlug = (value: string) => slugify(value);
-export const previewProducts: Product[] = [
-  { id:'p1', code:'BG-0142', name:'جاكيت جلد بقصّة عصرية', category:'جاكيتات', priceMinor:189900, compareAtMinor:229900, description:'قطعة أساسية بتفاصيل دقيقة وخامة تمنح الإطلالة حضورًا مختلفًا. تصميم عملي يناسب تنسيقات النهار والمساء.', images:[photo('photo-1551028719-00167b16eac5'),photo('photo-1529139574466-a303027c1d8b')], badge:'وصل حديثًا', variants:[{id:'v11',sku:'BG-0142-BLK-S',size:'S',color:'أسود',available:5},{id:'v12',sku:'BG-0142-BLK-M',size:'M',color:'أسود',available:8},{id:'v13',sku:'BG-0142-BLK-L',size:'L',color:'أسود',available:3}] },
-  { id:'p2', code:'BG-0208', name:'قميص أبيض بقصّة واسعة', category:'قمصان', priceMinor:84900, description:'قميص بخطوط نظيفة وقصّة مريحة، سهل التنسيق مع القطع اليومية.', images:[photo('photo-1598033129183-c4f50c736f10'),photo('photo-1596755094514-f87e34085b2c')], badge:'الأكثر طلبًا', variants:[{id:'v21',sku:'BG-0208-WHT-S',size:'S',color:'أبيض',available:12},{id:'v22',sku:'BG-0208-WHT-M',size:'M',color:'أبيض',available:9},{id:'v23',sku:'BG-0208-WHT-L',size:'L',color:'أبيض',available:4}] },
-  { id:'p3', code:'BG-0317', name:'إطلالة كاجوال متكاملة', category:'أطقم', priceMinor:149900, description:'تنسيق متوازن يجمع الراحة والأناقة، مناسب ليوم طويل وإطلالة مرتبة دون مجهود.', images:[photo('photo-1515886657613-9f3515b0c78f'),photo('photo-1483985988355-763728e1935b')], variants:[{id:'v31',sku:'BG-0317-BEI-M',size:'M',color:'بيج',available:5},{id:'v32',sku:'BG-0317-BEI-L',size:'L',color:'بيج',available:2}] },
-  { id:'p4', code:'BG-0403', name:'بنطال بقصّة مستقيمة', category:'بناطيل', priceMinor:99900, description:'خطوط انسيابية وخصر مريح، قطعة متعددة الاستخدامات في خزانة الملابس.', images:[photo('photo-1506629905607-d9f3d7b0a7a8'),photo('photo-1503342217505-b0a15ec3261c')], variants:[{id:'v41',sku:'BG-0403-BLK-38',size:'38',color:'أسود',available:7},{id:'v42',sku:'BG-0403-BLK-40',size:'40',color:'أسود',available:5}] },
-  { id:'p5', code:'BG-0521', name:'فستان يومي بانسيابية ناعمة', category:'فساتين', priceMinor:124900, description:'تصميم بسيط يبرز تفاصيل القَصّة مع حركة مريحة وخامة مناسبة للاستخدام اليومي.', images:[photo('photo-1539109136881-3be0616acf4b'),photo('photo-1485230895905-ec40ba36b9bc')], badge:'اختيارنا', variants:[{id:'v51',sku:'BG-0521-OLV-S',size:'S',color:'زيتي',available:3},{id:'v52',sku:'BG-0521-OLV-M',size:'M',color:'زيتي',available:6}] },
-  { id:'p6', code:'BG-0624', name:'حقيبة يومية بخطوط بسيطة', category:'إكسسوارات', priceMinor:79900, description:'حجم عملي وتفاصيل هادئة تكمل اختياراتك اليومية.', images:[photo('photo-1584917865442-de89df76afd3'),photo('photo-1590874103328-eac38a683ce7')], variants:[{id:'v61',sku:'BG-0624-TAN-OS',size:'مقاس واحد',color:'جملي',available:4}] },
-  { id:'p7', code:'BG-0710', name:'تيشيرت قطني أساسي', category:'تيشيرتات', priceMinor:49900, description:'خامة قطنية ناعمة وقصّة مريحة، أساس سهل لكل تنسيق.', images:[photo('photo-1521572163474-6864f9cf17ab'),photo('photo-1503342217505-b0a15ec3261c')], variants:[{id:'v71',sku:'BG-0710-WHT-M',size:'M',color:'أبيض',available:10},{id:'v72',sku:'BG-0710-WHT-L',size:'L',color:'أبيض',available:6}] },
-  { id:'p8', code:'BG-0816', name:'معطف خفيف للموسم', category:'جاكيتات', priceMinor:219900, description:'طبقة خارجية خفيفة بتصميم أنيق وتفاصيل عملية.', images:[photo('photo-1548126032-079a0fb0099d'),photo('photo-1539533018447-63fcce2678e3')], badge:'كمية محدودة', variants:[{id:'v81',sku:'BG-0816-BRN-M',size:'M',color:'بني',available:2},{id:'v82',sku:'BG-0816-BRN-L',size:'L',color:'بني',available:3}] },
-];
 
-export function normalizeProducts(data: any): Product[] {
+export function normalizeProducts(data: unknown): Product[] {
   if (!Array.isArray(data)) return [];
-  return data.map((p: any) => ({
-    id: String(p.id), code: String(p.code || ''), name: String(p.name || ''), category: String(p.category || 'ملابس'),
-    priceMinor: Number(p.priceMinor || 0), compareAtMinor: p.compareAtMinor == null ? undefined : Number(p.compareAtMinor), description: String(p.description || ''), badge: typeof p.badge === 'string' ? p.badge : undefined,
-    images: Array.isArray(p.images) && p.images.length ? p.images.filter((x: any) => typeof x === 'string' && x) : [photo('photo-1483985988355-763728e1935b')],
-    variants: Array.isArray(p.variants) ? p.variants.map((v: any) => ({ id: String(v.id), sku: String(v.sku || ''), size: String(v.size || 'مقاس واحد'), color: String(v.color || 'متعدد'), colorCode: v.colorCode || undefined, available: Number(v.available ?? 0), priceMinor: Number(v.priceMinor ?? p.priceMinor ?? 0) })) : [],
-  })).filter((p: Product) => p.id && p.name && p.variants.length);
+  return data.map((item: any) => ({
+    id: String(item.id || ''), slug: String(item.slug || item.code || item.id || ''),
+    code: String(item.code || ''), name: String(item.name || ''),
+    category: String(item.category || 'ملابس رجالي بمقاسات كبيرة'), categorySlug: String(item.categorySlug || ''),
+    categoryDescription: String(item.categoryDescription || ''),
+    priceMinor: Number(item.priceMinor || 0),
+    compareAtMinor: item.compareAtMinor == null ? undefined : Number(item.compareAtMinor),
+    description: String(item.description || ''),
+    images: Array.isArray(item.images) ? item.images.filter((value: unknown) => typeof value === 'string' && /^https:\/\//i.test(value)) : [],
+    badge: typeof item.badge === 'string' ? item.badge : undefined,
+    featured: Boolean(item.featured), isNewArrival: Boolean(item.isNewArrival),
+    createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
+    seoTitle: typeof item.seoTitle === 'string' ? item.seoTitle : undefined,
+    seoDescription: typeof item.seoDescription === 'string' ? item.seoDescription : undefined,
+    variants: Array.isArray(item.variants) ? item.variants.map((v: any) => ({
+      id: String(v.id || ''), sku: String(v.sku || ''), size: String(v.size || ''),
+      color: String(v.color || ''), colorCode: typeof v.colorCode === 'string' ? v.colorCode : undefined,
+      available: Number(v.available ?? 0), priceMinor: v.priceMinor == null ? undefined : Number(v.priceMinor),
+    })) : [],
+  })).filter((product: Product) => product.id && product.name && product.slug && product.images.length > 0 && product.variants.length > 0);
+}
+
+export function normalizeCategories(data: unknown): StoreCategory[] {
+  if (!Array.isArray(data)) return [];
+  return data.map((item: any) => ({ slug: String(item.slug || ''), name: String(item.name || ''), description: String(item.description || ''), imageUrl: typeof item.imageUrl === 'string' && item.imageUrl.startsWith('https://') ? item.imageUrl : '', updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined })).filter((item: StoreCategory) => item.slug && item.name);
 }

@@ -1,5 +1,5 @@
--- Create a model and all of its variants in one database transaction.
--- SKU composition follows the currently active, immutable code-template version.
+-- BIGGEST 0019: enforce catalogue grants inside the SECURITY DEFINER RPC and track SEO update dates.
+-- Catalogue creation is now subject to the same temporary per-group grant as edit and image upload.
 create or replace function public.create_model_with_variants(
   p_code text,
   p_name text,
@@ -37,7 +37,8 @@ declare
   checksum_total integer:=0;
   checksum_index integer:=0;
 begin
-  if c is null or public.current_app_role() not in ('super_admin','admin') then
+  if c is null or public.current_app_role() not in ('super_admin','admin')
+     or not public.can_edit_storefront_setting(c, 'catalog') then
     raise exception 'FORBIDDEN';
   end if;
   if length(trim(coalesce(p_code,'')))<2 or length(p_code)>60
@@ -168,3 +169,20 @@ end $$;
 
 revoke all on function public.create_model_with_variants(text,text,bigint,text,uuid,jsonb) from public,anon;
 grant execute on function public.create_model_with_variants(text,text,bigint,text,uuid,jsonb) to authenticated;
+
+alter table public.models add column if not exists updated_at timestamptz not null default now();
+alter table public.categories add column if not exists updated_at timestamptz not null default now();
+create or replace function public.set_storefront_content_updated_at()
+returns trigger language plpgsql set search_path=public as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists models_set_updated_at on public.models;
+create trigger models_set_updated_at before update on public.models
+for each row execute function public.set_storefront_content_updated_at();
+drop trigger if exists categories_set_updated_at on public.categories;
+create trigger categories_set_updated_at before update on public.categories
+for each row execute function public.set_storefront_content_updated_at();
+notify pgrst, 'reload schema';

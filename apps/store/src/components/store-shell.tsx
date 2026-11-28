@@ -3,30 +3,35 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Heart, Menu, Search, ShoppingBag, X, UserRound } from 'lucide-react';
 import { useStore } from './store-provider';
+import { useStorefront } from '@/lib/use-storefront';
 
-const nav = [
+const defaultNav = [
   { label: 'الرئيسية', href: '/' },
-  { label: 'تسوقي الكل', href: '/shop' },
+  { label: 'كل المنتجات', href: '/shop' },
   { label: 'المجموعات', href: '/collections' },
   { label: 'وصل حديثًا', href: '/new-arrivals' },
-  { label: 'ملابس', href: '/collections/clothing' },
-  { label: 'فساتين', href: '/collections/dresses' },
-  { label: 'جاكيتات', href: '/collections/jackets' },
-  { label: 'قصتنا', href: '/about' },
+  { label: 'دليل المقاسات', href: '/size-guide' },
+  { label: 'من BIGGEST', href: '/about' },
 ];
+const safeHref = (href: string) => href.startsWith('/') && !href.startsWith('//') ? href : '#';
+const safeHttps = (value?: string) => { try { const url = new URL(value || ''); return url.protocol === 'https:' ? url.toString() : ''; } catch { return ''; } };
+const safeImage = (value?: string, fallback = '') => value && (safeHttps(value) || (value.startsWith('/') && !value.startsWith('//') ? value : '')) || fallback;
 
-export function StoreHeader() {
+export function StoreHeader({ initial }: { initial?: { config: import('@/lib/storefront').StorefrontConfig; branches: import('@/lib/storefront').StoreBranch[] } }) {
   const { cartCount, wishlist } = useStore();
+  const { config } = useStorefront(initial);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const brandName = config.brand?.name || 'BIGGEST';
+  const links = config.navigation?.links?.length ? config.navigation.links : defaultNav;
   function search() { const value = query.trim(); if (value) window.location.href = `/search?q=${encodeURIComponent(value)}`; }
   return <>
-    <div className="store-announcement"><span>شحن لجميع محافظات مصر</span><i/><span>استبدال واسترجاع سهل وفق السياسة</span><i/><span>اكتشفي أحدث اختيارات BIGGEST</span></div>
+    <div className="store-announcement"><span>{config.homepage?.announcement || 'ملابس رجالي بمقاسات كبيرة — BIG & TALL'}</span><i/><span>اعرف مقاسك قبل الطلب من دليل المقاسات</span></div>
     <header className="store-header" dir="rtl">
       <button className="store-mobile-toggle" onClick={() => setMenuOpen(v => !v)} aria-label="فتح القائمة">{menuOpen ? <X/> : <Menu/>}</button>
-      <Link href="/" className="store-logo"><img src="/brand/logo-black.png" alt="BIGGEST"/><span>BIGGEST</span></Link>
-      <nav className={`store-nav ${menuOpen ? 'is-open' : ''}`}>{nav.map(item => <Link key={item.href} href={item.href} onClick={() => setMenuOpen(false)}>{item.label}</Link>)}</nav>
+      <Link href="/" className="store-logo"><img src={safeImage(config.brand?.logoUrl, '/brand/logo-black.png')} alt={brandName}/><span>{brandName}</span></Link>
+      <nav className={`store-nav ${menuOpen ? 'is-open' : ''}`}>{links.map(item => <Link key={`${item.href}-${item.label}`} href={safeHref(item.href)} onClick={() => setMenuOpen(false)}>{item.label}</Link>)}</nav>
       <div className="store-tools">
         <button aria-label="بحث" onClick={() => setSearchOpen(v => !v)}><Search size={19}/></button>
         <Link aria-label="حسابي" href="/account"><UserRound size={19}/></Link>
@@ -34,22 +39,39 @@ export function StoreHeader() {
         <Link aria-label="حقيبة التسوق" href="/cart" className="store-count-link"><ShoppingBag size={20}/><small>{cartCount}</small></Link>
       </div>
     </header>
-    {searchOpen && <div className="store-search-bar" dir="rtl"><Search size={18}/><input autoFocus placeholder="ابحثي باسم القطعة أو كود الموديل" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }}/><button onClick={search}>بحث</button><button aria-label="إغلاق البحث" onClick={() => setSearchOpen(false)}><X size={18}/></button></div>}
+    {searchOpen && <div className="store-search-bar" dir="rtl"><Search size={18}/><input autoFocus placeholder="ابحث باسم القطعة أو كود الموديل" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(); }}/><button onClick={search}>بحث</button><button aria-label="إغلاق البحث" onClick={() => setSearchOpen(false)}><X size={18}/></button></div>}
   </>;
 }
 
-export function StoreFooter() {
-  const instagram = process.env.NEXT_PUBLIC_INSTAGRAM_URL || '';
-  const facebook = process.env.NEXT_PUBLIC_FACEBOOK_URL || '';
-  const tiktok = process.env.NEXT_PUBLIC_TIKTOK_URL || '';
+export function StoreFooter({ initial }: { initial?: { config: import('@/lib/storefront').StorefrontConfig; branches: import('@/lib/storefront').StoreBranch[] } }) {
+  const { config, branches } = useStorefront(initial);
+  const social = [
+    ['Facebook', safeHttps(config.contact?.facebookUrl)], ['Instagram', safeHttps(config.contact?.instagramUrl)],
+    ['TikTok', safeHttps(config.contact?.tiktokUrl)], ['YouTube', safeHttps(config.contact?.youtubeUrl)],
+  ].filter((item): item is [string, string] => !!item[1]);
+  const brandName = config.brand?.name || 'BIGGEST';
+  const footerLinks = config.navigation?.footerLinks || [
+    { label: 'كل المنتجات', href: '/shop', group: 'shop' as const },
+    { label: 'وصل حديثًا', href: '/new-arrivals', group: 'shop' as const },
+    { label: 'المجموعات', href: '/collections', group: 'shop' as const },
+    { label: 'دليل المقاسات', href: '/size-guide', group: 'shop' as const },
+    { label: 'من نحن', href: '/about', group: 'brand' as const },
+    { label: 'تواصل معنا', href: '/contact', group: 'service' as const },
+    { label: 'الشحن والاستبدال', href: '/shipping-returns', group: 'service' as const },
+    { label: 'متابعة الطلب', href: '/account', group: 'service' as const },
+  ];
+  const groups = [
+    { key: 'shop', title: 'تسوق BIGGEST' },
+    { key: 'service', title: 'خدمة العملاء' },
+    { key: 'brand', title: 'عن البراند' },
+  ] as const;
   return <footer className="store-footer-pro" dir="rtl">
-    <div className="store-footer-brand"><img src="/brand/logo-white.png" alt="BIGGEST"/><p>قطع مختارة بعناية لتكون جزءًا من يومك، بأسلوب يجمع بين البساطة والحضور.</p><small>© BIGGEST {new Date().getFullYear()} · جميع الحقوق محفوظة</small></div>
-    <div><b>اكتشفي BIGGEST</b><Link href="/shop">كل المنتجات</Link><Link href="/new-arrivals">وصل حديثًا</Link><Link href="/collections/dresses">فساتين</Link><Link href="/collections/jackets">جاكيتات</Link><Link href="/about">من نحن</Link></div>
-    <div><b>خدمة العملاء</b><Link href="/contact">تواصل معنا</Link><Link href="/shipping-returns">الشحن والاستبدال</Link><Link href="/size-guide">دليل المقاسات</Link><Link href="/account">متابعة الطلب</Link></div>
-    <div><b>تابعينا</b>{instagram.startsWith('https://') && <a href={instagram} target="_blank" rel="noreferrer">Instagram</a>}{facebook.startsWith('https://') && <a href={facebook} target="_blank" rel="noreferrer">Facebook</a>}{tiktok.startsWith('https://') && <a href={tiktok} target="_blank" rel="noreferrer">TikTok</a>}{!instagram&&!facebook&&!tiktok&&<Link href="/contact">خدمة العملاء</Link>}</div>
+    <div className="store-footer-brand"><img src={safeImage(config.brand?.logoUrl, '/brand/logo-white.png')} alt={brandName}/><p>{config.brand?.tagline || 'ملابس رجالي بمقاسات كبيرة.'}</p><small>© {brandName} {new Date().getFullYear()} · جميع الحقوق محفوظة</small></div>
+    {groups.map(group => <div key={group.key}><b>{group.title}</b>{footerLinks.filter(item => (item.group || 'shop') === group.key && item.href.startsWith('/') && !item.href.startsWith('//')).map(item => <Link key={`${item.href}-${item.label}`} href={item.href}>{item.label}</Link>)}</div>)}
+    <div><b>فروعنا وقنواتنا</b>{branches.slice(0, 3).map(branch => <span key={branch.id}>{branch.name}{branch.address ? ` — ${branch.address}` : ''}</span>)}{config.contact?.phone && <a href={`tel:${config.contact.phone}`}>{config.contact.phone}</a>}{social.map(([label, href]) => <a key={label} href={href} target="_blank" rel="noopener noreferrer">{label}</a>)}{!branches.length && !social.length && <Link href="/contact">بيانات التواصل</Link>}</div>
   </footer>;
 }
 
-export function StoreShell({ children }: { children: React.ReactNode }) {
-  return <div className="store-root" dir="rtl"><StoreHeader/>{children}<StoreFooter/></div>;
+export function StoreShell({ children, initial }: { children: React.ReactNode; initial?: { config: import('@/lib/storefront').StorefrontConfig; branches: import('@/lib/storefront').StoreBranch[] } }) {
+  return <div className="store-root" dir="rtl"><StoreHeader initial={initial}/>{children}<StoreFooter initial={initial}/></div>;
 }

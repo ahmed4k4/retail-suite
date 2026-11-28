@@ -104,6 +104,98 @@ async function authorizedCompanyAdmin(c: any) {
   return { db, user: authData.user, profile };
 }
 
+async function authorizedStorefrontEditor(c: any, settingKey: string) {
+  const authorization = c.req.header('Authorization') || '';
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return { error: 'AUTH_REQUIRED' as const };
+  const db = dbFor(c.env);
+  const { data: authData, error: authError } = await db.auth.getUser(match[1]);
+  if (authError || !authData.user) return { error: 'INVALID_SESSION' as const };
+  const { data: profile, error: profileError } = await db.from('profiles')
+    .select('id,company_id,branch_id,full_name,role,active')
+    .eq('id', authData.user.id).eq('active', true).maybeSingle();
+  if (profileError || !profile) return { error: 'FORBIDDEN' as const };
+  if (profile.role === 'super_admin') return { db, user: authData.user, profile };
+  const { data: grant, error: grantError } = await db.from('storefront_edit_grants')
+    .select('id').eq('company_id', profile.company_id).eq('profile_id', profile.id)
+    .eq('setting_key', settingKey).is('revoked_at', null).gt('expires_at', new Date().toISOString()).maybeSingle();
+  if (grantError || !grant) return { error: 'FORBIDDEN' as const };
+  return { db, user: authData.user, profile };
+}
+
+app.patch('/v1/admin/models/:modelId', async c => {
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  const schema = z.object({
+    name: z.string().trim().min(2).max(160),
+    slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(180),
+    description: z.string().max(5000).nullable(),
+    category_id: z.string().uuid().nullable(),
+    base_price_minor: z.number().int().min(0).max(1000000000),
+    compare_at_minor: z.number().int().min(0).max(1000000000).nullable(),
+    seo_title: z.string().max(70).nullable(),
+    seo_description: z.string().max(170).nullable(),
+    published: z.boolean(), featured: z.boolean(), is_new_arrival: z.boolean(), active: z.boolean(),
+  }).strict();
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(jsonError('INVALID_PRODUCT_DETAILS', 400, 'راجع بيانات المنتج والرابط والسعر وبيانات SEO.'), 400);
+  const value = parsed.data;
+  if (value.compare_at_minor !== null && value.compare_at_minor < value.base_price_minor) return c.json(jsonError('INVALID_COMPARE_PRICE', 400, 'السعر قبل الخصم يجب ألا يقل عن سعر البيع.'), 400);
+  if (value.base_price_minor < 1) return c.json(jsonError('INVALID_PRODUCT_PRICE', 422, 'سعر المنتج يجب أن يكون أكبر من صفر.'), 422);
+  if (value.published && (typeof value.description !== 'string' || value.description.trim().length < 30)) return c.json(jsonError('PRODUCT_DESCRIPTION_REQUIRED', 422, 'أضف وصفًا واضحًا للمنتج لا يقل عن 30 حرفًا قبل النشر.'), 422);
+  let category: any = null;
+  if (value.category_id) {
+    const { data, error } = await auth.db.from('categories').select('id,active,storefront_visible').eq('id', value.category_id).eq('company_id', auth.profile.company_id).maybeSingle();
+    if (error) return c.json(jsonError('CATEGORY_LOOKUP_FAILED', 503), 503);
+    category = data;
+    if (!category) return c.json(jsonError('INVALID_CATEGORY', 422, 'التصنيف غير تابع للشركة.'), 422);
+  }
+  const modelId = c.req.param('modelId');
+  const { data: model } = await auth.db.from('models').select('id').eq('id', modelId).eq('company_id', auth.profile.company_id).maybeSingle();
+  if (!model) return c.json(jsonError('MODEL_NOT_FOUND', 404), 404);
+  if (value.published) {
+    if (!value.category_id || !category?.active || !category?.storefront_visible) return c.json(jsonError('PRODUCT_CATEGORY_REQUIRED', 422, 'اختر تصنيفًا نشطًا وظاهرًا قبل نشر المنتج.'), 422);
+    const [{ count: imageCount, error: imageError }, { count: variantCount, error: variantError }] = await Promise.all([
+      auth.db.from('model_images').select('id', { count: 'exact', head: true }).eq('model_id', modelId),
+      auth.db.from('variants').select('id', { count: 'exact', head: true }).eq('model_id', modelId).eq('active', true),
+    ]);
+    if (imageError || variantError) return c.json(jsonError('PRODUCT_READINESS_CHECK_FAILED', 503), 503);
+    if (!imageCount || !variantCount) return c.json(jsonError('PRODUCT_NOT_READY', 422, 'أضف صورة واحدة ومتغير مقاس/لون نشطًا على الأقل قبل نشر المنتج.'), 422);
+  }
+  const { data, error } = await auth.db.from('models').update(value).eq('id', modelId).eq('company_id', auth.profile.company_id)
+    .select('id,code,name,slug,published,featured,is_new_arrival,base_price_minor,compare_at_minor').single();
+  if (error) return c.json(jsonError(error.code === '23505' ? 'PRODUCT_SLUG_EXISTS' : 'PRODUCT_UPDATE_FAILED', error.code === '23505' ? 409 : 422, error.code === '23505' ? 'هذا الرابط مستخدم لمنتج آخر.' : 'تعذر حفظ بيانات المنتج.'), error.code === '23505' ? 409 : 422);
+  await auth.db.from('audit_logs').insert({ company_id: auth.profile.company_id, actor_id: auth.profile.id, action: 'storefront.product_updated', entity: 'model', entity_id: modelId, after_data: value });
+  return c.json({ ok: true, model: data });
+});
+
+app.post('/v1/admin/categories', async c => {
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  const schema = z.object({ name: z.string().trim().min(2).max(100), slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(140), description: z.string().max(1000).optional().default(''), cover_image_url: z.string().url().max(1000).refine(value => value.startsWith('https://'), 'HTTPS_REQUIRED').or(z.literal('')).optional().default(''), storefront_visible: z.boolean().default(true), sort_order: z.number().int().min(0).max(10000).default(100), active: z.boolean().default(true) }).strict();
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(jsonError('INVALID_CATEGORY_DETAILS', 400, 'راجع اسم التصنيف والرابط والصورة.'), 400);
+  const { data, error } = await auth.db.from('categories').insert({ ...parsed.data, company_id: auth.profile.company_id }).select('id,name,slug,description,cover_image_url,storefront_visible,sort_order,active').single();
+  if (error) return c.json(jsonError(error.code === '23505' ? 'CATEGORY_SLUG_EXISTS' : 'CATEGORY_CREATE_FAILED', error.code === '23505' ? 409 : 422, error.code === '23505' ? 'رابط التصنيف مستخدم بالفعل.' : 'تعذر إنشاء التصنيف.'), error.code === '23505' ? 409 : 422);
+  await auth.db.from('audit_logs').insert({ company_id: auth.profile.company_id, actor_id: auth.profile.id, action: 'storefront.category_created', entity: 'category', entity_id: data.id, after_data: parsed.data });
+  return c.json({ ok: true, category: data }, 201);
+});
+
+app.patch('/v1/admin/categories/:categoryId', async c => {
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  const schema = z.object({ name: z.string().trim().min(2).max(100), slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(140), description: z.string().max(1000).nullable(), cover_image_url: z.string().url().max(1000).refine(value => value.startsWith('https://'), 'HTTPS_REQUIRED').or(z.literal('')).nullable(), storefront_visible: z.boolean(), sort_order: z.number().int().min(0).max(10000), active: z.boolean() }).strict();
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(jsonError('INVALID_CATEGORY_DETAILS', 400), 400);
+  const categoryId = c.req.param('categoryId');
+  const { data, error } = await auth.db.from('categories').update(parsed.data).eq('id', categoryId).eq('company_id', auth.profile.company_id)
+    .select('id,name,slug,description,cover_image_url,storefront_visible,sort_order,active').maybeSingle();
+  if (error) return c.json(jsonError(error.code === '23505' ? 'CATEGORY_SLUG_EXISTS' : 'CATEGORY_UPDATE_FAILED', error.code === '23505' ? 409 : 422, error.code === '23505' ? 'رابط التصنيف مستخدم بالفعل.' : 'تعذر تحديث التصنيف.'), error.code === '23505' ? 409 : 422);
+  if (!data) return c.json(jsonError('CATEGORY_NOT_FOUND', 404), 404);
+  await auth.db.from('audit_logs').insert({ company_id: auth.profile.company_id, actor_id: auth.profile.id, action: 'storefront.category_updated', entity: 'category', entity_id: categoryId, after_data: parsed.data });
+  return c.json({ ok: true, category: data });
+});
+
 app.post('/v1/admin/branches', async c => {
   const auth = await authorizedCompanyAdmin(c);
   if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
@@ -116,11 +208,11 @@ app.post('/v1/admin/branches', async c => {
 });
 
 app.post('/v1/admin/models/:modelId/images', async c => {
-  const auth = await authorizedCompanyAdmin(c);
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
   if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
   if (!c.env.PRODUCT_MEDIA || !c.env.R2_PUBLIC_URL) return c.json(jsonError('PRODUCT_MEDIA_NOT_CONFIGURED', 503, 'تخزين صور المنتجات غير مهيأ.'), 503);
   const modelId = c.req.param('modelId');
-  const { data: model } = await auth.db.from('models').select('id,company_id').eq('id', modelId).eq('company_id', auth.profile.company_id).maybeSingle();
+  const { data: model } = await auth.db.from('models').select('id,company_id,name').eq('id', modelId).eq('company_id', auth.profile.company_id).maybeSingle();
   if (!model) return c.json(jsonError('MODEL_NOT_FOUND', 404), 404);
   const body = await c.req.parseBody().catch(() => ({}));
   const file = body.file;
@@ -139,7 +231,7 @@ app.post('/v1/admin/models/:modelId/images', async c => {
   try {
     await c.env.PRODUCT_MEDIA.put(storageKey, buffer, { httpMetadata: { contentType: mime, cacheControl: 'public, max-age=31536000, immutable' } });
     const { data: currentImages } = await auth.db.from('model_images').select('sort_order').eq('model_id', modelId).order('sort_order', { ascending: false }).limit(1);
-    const { data: imageRow, error: insertError } = await auth.db.from('model_images').insert({ model_id: modelId, storage_key: storageKey, alt: file.name.slice(0, 120), sort_order: Number(currentImages?.[0]?.sort_order || 0) + 1 }).select('id,storage_key,sort_order').single();
+    const { data: imageRow, error: insertError } = await auth.db.from('model_images').insert({ model_id: modelId, storage_key: storageKey, alt: `${model.name} - ${file.name.replace(/\.[^.]+$/, '')}`.slice(0, 160), sort_order: Number(currentImages?.[0]?.sort_order || 0) + 1 }).select('id,storage_key,sort_order').single();
     if (insertError) {
       await c.env.PRODUCT_MEDIA.delete(storageKey).catch(() => undefined);
       return c.json(jsonError('IMAGE_RECORD_FAILED', 422), 422);
@@ -152,7 +244,7 @@ app.post('/v1/admin/models/:modelId/images', async c => {
 });
 
 app.delete('/v1/admin/models/:modelId/images/:imageId', async c => {
-  const auth = await authorizedCompanyAdmin(c);
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
   if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
   if (!c.env.PRODUCT_MEDIA) return c.json(jsonError('PRODUCT_MEDIA_NOT_CONFIGURED', 503), 503);
   const modelId = c.req.param('modelId');
@@ -223,32 +315,61 @@ app.post('/v1/admin/staff/create', async c => {
   return c.json({ ok: true, userId, email: parsed.data.email.toLowerCase(), role: parsed.data.role, emailSent: false }, 201);
 });
 
+app.get('/v1/storefront/public', async c => {
+  if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'إعداد الشركة للمتجر غير مكتمل.'), 503);
+  try {
+    const db = dbFor(c.env);
+    const [{ data: settings, error: settingsError }, { data: branches, error: branchesError }] = await Promise.all([
+      db.from('storefront_settings').select('setting_key,value,version,updated_at').eq('company_id', c.env.STORE_COMPANY_ID).eq('published', true),
+      db.from('branches').select('id,code,name').eq('company_id', c.env.STORE_COMPANY_ID).eq('active', true).order('name'),
+    ]);
+    if (settingsError || branchesError) return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر من قاعدة البيانات.'), 503);
+    const config: Record<string, any> = {};
+    for (const item of settings || []) config[item.setting_key] = item.value;
+    const branchDetails = Array.isArray(config.branches?.items) ? config.branches.items : [];
+    const detailsByCode = new Map(branchDetails.filter((item: any) => item && typeof item.code === 'string').map((item: any) => [item.code, item]));
+    const publicBranches = config.branches?.showBranches === false ? [] : (branches || []).flatMap((branch: any) => {
+      const details: any = detailsByCode.get(branch.code);
+      if (!details || details.visible === false) return [];
+      return [{ ...branch, address: String(details.address || ''), phone: String(details.phone || ''), whatsapp_number: String(details.whatsappNumber || ''), maps_url: String(details.mapsUrl || ''), opening_hours: details.openingHours || {} }];
+    });
+    return c.json({ ok: true, config, branches: publicBranches, version: Math.max(0, ...(settings || []).map((x: any) => Number(x.version || 0))), updatedAt: new Date().toISOString() });
+  } catch {
+    return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل بيانات البراند حاليًا.'), 503);
+  }
+});
+
 app.get('/v1/store/catalog', async c => {
   if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'لم يتم تحديد الشركة للمتجر.'), 503);
   const db = dbFor(c.env);
   const companyId = c.env.STORE_COMPANY_ID;
-  const { data: policy } = await db.from('inventory_policy').select('mode,included_locations,safety_stock,hide_unavailable,allow_preorder').eq('company_id', companyId).maybeSingle();
+  const { data: policy, error: policyError } = await db.from('inventory_policy')
+    .select('mode,included_locations,safety_stock,hide_unavailable,allow_preorder')
+    .eq('company_id', companyId).maybeSingle();
+  if (policyError || !policy) return c.json(jsonError('INVENTORY_POLICY_NOT_CONFIGURED', 503, 'سياسة مخزون المتجر غير مهيأة. راجع إعدادات المخزون قبل نشر الكتالوج.'), 503);
   let locationIds: string[] = [];
-  if (policy?.mode === 1) {
-    const { data } = await db.from('locations').select('id').eq('company_id', companyId).eq('kind', 'main_warehouse').eq('active', true);
-    locationIds = (data || []).map(x => x.id);
-  } else if (policy?.mode === 2) {
-    locationIds = (policy.included_locations || []).filter((x: string) => typeof x === 'string');
-  } else if (policy?.mode === 3) {
-    const { data } = await db.from('locations').select('id').eq('company_id', companyId).eq('active', true);
-    locationIds = (data || []).map(x => x.id);
-  } else if (policy?.mode === 4) {
-    const selected = c.env.STORE_LOCATION_ID || policy?.included_locations?.[0];
-    if (selected && (!policy?.included_locations?.length || policy.included_locations.includes(selected))) locationIds = [selected];
-  } else if (c.env.STORE_LOCATION_ID) {
-    locationIds = [c.env.STORE_LOCATION_ID];
+  if (policy.mode === 1 || policy.mode === 3 || policy.mode === 2 || policy.mode === 4) {
+    let locationQuery = db.from('locations').select('id').eq('company_id', companyId).eq('active', true);
+    if (policy.mode === 1) locationQuery = locationQuery.eq('kind', 'main_warehouse');
+    if (policy.mode === 2) locationQuery = locationQuery.in('id', (policy.included_locations || []).filter((id: unknown) => typeof id === 'string'));
+    if (policy.mode === 4) {
+      const selected = c.env.STORE_LOCATION_ID || policy.included_locations?.[0];
+      if (!selected || (policy.included_locations?.length && !policy.included_locations.includes(selected))) {
+        return c.json(jsonError('STORE_LOCATION_NOT_CONFIGURED', 503, 'لم يتم تحديد الموقع الذي يمد المتجر بالمخزون.'), 503);
+      }
+      locationQuery = locationQuery.eq('id', selected);
+    }
+    const { data: locations, error: locationsError } = await locationQuery;
+    if (locationsError) return c.json(jsonError('INVENTORY_LOCATIONS_UNAVAILABLE', 503, 'تعذر التحقق من مواقع المخزون.'), 503);
+    locationIds = (locations || []).map((location: any) => location.id);
   }
   locationIds = [...new Set(locationIds)];
+  if (!locationIds.length) return c.json(jsonError('INVENTORY_LOCATIONS_NOT_CONFIGURED', 503, 'لا توجد مواقع مخزون نشطة مرتبطة بسياسة المتجر.'), 503);
   let models: any[];
   try {
     models = await fetchAllRows(() => db.from('models')
-      .select('id,code,name,description,base_price_minor,created_at,categories(name),model_images(id,storage_key,alt,sort_order),variants(id,sku,size,color_code,color_name,barcode,active)')
-      .eq('company_id', companyId).eq('active', true).order('created_at', { ascending: false }));
+      .select('id,slug,code,name,description,base_price_minor,compare_at_minor,created_at,updated_at,featured,is_new_arrival,seo_title,seo_description,audience,fit_segment,categories(name,slug,description,cover_image_url,sort_order,active,storefront_visible,updated_at),model_images(id,storage_key,alt,sort_order),variants(id,sku,size,color_code,color_name,barcode,active)')
+      .eq('company_id', companyId).eq('active', true).eq('published', true).eq('audience', 'men').eq('fit_segment', 'big_tall').order('created_at', { ascending: false }));
   } catch {
     return c.json(jsonError('CATALOG_UNAVAILABLE', 500), 500);
   }
@@ -273,13 +394,26 @@ app.get('/v1/store/catalog', async c => {
       available: Math.max(0, (stockByVariant.get(v.id) || 0) - (policy?.safety_stock || 0)),
     })).filter((v: any) => !policy?.hide_unavailable || v.available > 0);
     return {
-      id: model.id, code: model.code, name: model.name, category: model.categories?.name || 'ملابس',
-      priceMinor: Number(model.base_price_minor || 0), description: model.description || '', images: images.filter(Boolean),
-      badge: model.created_at && Date.now() - Date.parse(model.created_at) <= 30 * 86400000 ? 'وصل حديثًا' : undefined,
+      id: model.id, slug: model.slug || model.code?.toLowerCase(), code: model.code, name: model.name, category: model.categories?.name || 'ملابس رجالي', categorySlug: model.categories?.slug || '',
+      categoryDescription: model.categories?.description || '', priceMinor: Number(model.base_price_minor || 0), compareAtMinor: model.compare_at_minor == null ? undefined : Number(model.compare_at_minor), description: model.description || '', seoTitle: model.seo_title || undefined, seoDescription: model.seo_description || undefined, featured: !!model.featured, isNewArrival: !!model.is_new_arrival, createdAt: model.created_at, updatedAt: model.updated_at || model.created_at, images: images.filter(Boolean),
+      badge: model.is_new_arrival ? 'وصل حديثًا' : undefined,
       variants: modelVariants,
     };
   }).filter((model: any) => model.variants.length && model.images.length);
-  return c.json({ version: Date.now(), products: result, inventoryMode: policy?.mode || null, updatedAt: new Date().toISOString() });
+  let publicCategories: any[];
+  try {
+    publicCategories = await fetchAllRows<any>(() => db.from('categories')
+      .select('id,name,slug,description,cover_image_url,sort_order,updated_at')
+      .eq('company_id', companyId).eq('active', true).eq('storefront_visible', true)
+      .order('sort_order', { ascending: true }).order('name', { ascending: true }));
+  } catch {
+    return c.json(jsonError('CATALOG_CATEGORIES_UNAVAILABLE', 503, 'تعذر تحميل تصنيفات المتجر.'), 503);
+  }
+  const categories = publicCategories.map(category => ({
+    slug: category.slug, name: category.name, description: category.description || '',
+    imageUrl: category.cover_image_url || '', updatedAt: category.updated_at || null,
+  }));
+  return c.json({ version: Date.now(), products: result, categories, inventoryMode: policy?.mode || null, updatedAt: new Date().toISOString() });
 });
 
 app.post('/v1/store/orders', async c => {
@@ -294,7 +428,7 @@ app.post('/v1/store/orders', async c => {
     source: z.string().max(80).optional().default('direct'), campaign: z.string().max(120).optional(), website: z.string().max(0).optional(),
   }).strict();
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(jsonError('INVALID_ORDER', 400, 'راجعي بيانات الطلب والكميات.'), 400);
+  if (!parsed.success) return c.json(jsonError('INVALID_ORDER', 400, 'راجع بيانات الطلب والكميات.'), 400);
   if (parsed.data.website) return c.json(jsonError('ORDER_REJECTED', 400), 400);
   const phone = normalizeEgyptPhone(parsed.data.customer.phone);
   if (normalizeDigits(phone).length < 11 || normalizeDigits(phone).length > 13) return c.json(jsonError('INVALID_PHONE', 400, 'رقم الهاتف غير صحيح.'), 400);
@@ -317,7 +451,7 @@ app.post('/v1/store/orders', async c => {
     if (message.includes('INSUFFICIENT_STOCK')) return c.json(jsonError('INSUFFICIENT_STOCK', 409, 'بعض القطع لم تعد متاحة بالكمية المطلوبة.'), 409);
     if (message.includes('UNKNOWN_VARIANT')) return c.json(jsonError('PRODUCT_NOT_FOUND', 409, 'أحد المنتجات لم يعد متاحًا.'), 409);
     if (message.includes('IDEMPOTENCY_CONFLICT')) return c.json(jsonError('DUPLICATE_ORDER', 409, 'تم استلام هذا الطلب بالفعل.'), 409);
-    return c.json(jsonError('ORDER_FAILED', 422, 'تعذر تسجيل الطلب. حاولي مرة أخرى.'), 422);
+    return c.json(jsonError('ORDER_FAILED', 422, 'تعذر تسجيل الطلب. حاول مرة أخرى.'), 422);
   }
   const order = Array.isArray(data) ? data[0] : data;
   let whatsappUrl: string | undefined;
@@ -332,11 +466,11 @@ app.post('/v1/store/orders', async c => {
 // customer phone is required. The endpoint returns no address or other PII.
 app.post('/v1/store/order-status', async c => {
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  if (!hitRateLimit(`order-track:${ip}`, 8, 60_000)) return c.json(jsonError('RATE_LIMITED', 429, 'محاولات كثيرة. انتظري قليلًا ثم حاولي مرة أخرى.'), 429);
+  if (!hitRateLimit(`order-track:${ip}`, 8, 60_000)) return c.json(jsonError('RATE_LIMITED', 429, 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.'), 429);
   if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'خدمة متابعة الطلب غير مهيأة.'), 503);
   const schema = z.object({ orderNo: z.string().trim().min(6).max(40), phone: z.string().trim().min(8).max(30) }).strict();
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json(jsonError('INVALID_TRACKING_REQUEST', 400, 'أدخلي رقم الطلب ورقم الموبايل بشكل صحيح.'), 400);
+  if (!parsed.success) return c.json(jsonError('INVALID_TRACKING_REQUEST', 400, 'أدخل رقم الطلب ورقم الموبايل بشكل صحيح.'), 400);
   const phone = normalizeEgyptPhone(parsed.data.phone);
   if (normalizeDigits(phone).length < 11 || normalizeDigits(phone).length > 13) return c.json(jsonError('INVALID_PHONE', 400, 'رقم الموبايل غير صحيح.'), 400);
   const db = dbFor(c.env);

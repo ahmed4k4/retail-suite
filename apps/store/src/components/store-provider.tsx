@@ -16,8 +16,8 @@ type StoreContextValue = {
   cartTotal: number;
 };
 const StoreContext = createContext<StoreContextValue | null>(null);
-const CART_KEY = 'biggest-store-cart-v2';
-const WISHLIST_KEY = 'biggest-store-wishlist-v2';
+const CART_KEY = 'biggest-store-cart-v3';
+const WISHLIST_KEY = 'biggest-store-wishlist-v3';
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -46,7 +46,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return {
       cart, wishlist, hydrated, cartCount, cartTotal,
       addToCart(product, variant, quantity = 1) {
-        if (!variant) return { ok: false, message: 'اختاري اللون والمقاس أولًا.' };
+        if (!variant) return { ok: false, message: 'اختر اللون والمقاس أولًا.' };
         const existing = cart.find(line => line.variant.id === variant.id);
         const nextQuantity = (existing?.quantity || 0) + quantity;
         if (variant.available !== undefined && nextQuantity > variant.available) return { ok: false, message: 'الكمية المطلوبة أكبر من المتاح لهذا المقاس.' };

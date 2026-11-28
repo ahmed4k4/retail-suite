@@ -57,3 +57,5 @@
 @media(max-width:1000px){.collections-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){.collections-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:25px}.collection-tile{min-height:205px;padding:15px}.collection-tile h2{font-size:20px;margin-top:13px}.collection-tile p{font-size:9px}.collection-tile>span{font-size:9px;margin-top:14px}.not-found-page{min-height:48vh}.not-found-page>strong{letter-spacing:-4px}.contact-card-unconfigured{padding:19px}}
 @media(max-width:390px){.collections-grid{grid-template-columns:1fr}.collection-tile{min-height:180px}}
+
+.filter-pill-list{display:flex;flex-wrap:wrap;gap:6px}.filter-pill-list .filter-pill{border:1px solid var(--store-line);background:transparent;padding:7px 9px;font-size:9px;min-width:38px;text-align:center;color:#7b7e75}.filter-pill-list .filter-pill.active{background:#20241f;color:#fff;border-color:#20241f}

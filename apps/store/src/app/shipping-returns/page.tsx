@@ -1,5 +1,14 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-export const metadata: Metadata = { title: 'الشحن والاستبدال والاسترجاع' };
-const policies=[['الشحن والتوصيل','يتم تأكيد عنوان التوصيل وتكلفة الشحن والمدة المتوقعة مع فريق خدمة العملاء بعد استلام الطلب. تختلف المدة حسب المحافظة وتوفر المنتج.'],['تأكيد الطلب','يصل الطلب أولًا بحالة انتظار التأكيد. لا يُعد فتح واتساب أو إرسال الرسالة إثباتًا للدفع أو تأكيدًا نهائيًا للطلب.'],['الاستبدال','لطلب الاستبدال، تواصلي مع خدمة العملاء مع ذكر رقم الطلب والقطعة والمقاس المطلوب. يتم تأكيد إمكانية الاستبدال وتفاصيله قبل إرسال القطعة.'],['الاسترجاع','تواصلي مع خدمة العملاء لبدء طلب الاسترجاع. يجب الاحتفاظ بالقطعة وحالتها الأصلية حتى يتم التواصل وتأكيد الإجراء.'],['ملاحظات مهمة','قد تختلف ألوان المنتجات قليلًا حسب الشاشة. راجعي وصف المنتج ودليل المقاسات، واسألي فريقنا قبل الطلب عند وجود أي استفسار.']];
-export default function ShippingReturnsPage(){return <main className="content-page policy-page" dir="rtl"><div className="content-title"><span className="fashion-kicker">DELIVERY & CARE</span><h1>الشحن والاستبدال</h1><p>تفاصيل واضحة تساعدك على التسوق بثقة.</p></div><div className="policy-list">{policies.map(([title,body],i)=><section key={title}><small>0{i+1}</small><div><h2>{title}</h2><p>{body}</p></div></section>)}</div><div className="catalog-notice">هذه صياغة تشغيلية مبدئية. يجب اعتماد المدد والرسوم وشروط الاسترجاع النهائية من إدارة BIGGEST قبل النشر العام.</div><Link href="/contact" className="fashion-button dark">تواصلي مع خدمة العملاء</Link></main>}
+import { getServerStorefront } from '@/lib/store-api';
+export async function generateMetadata(): Promise<Metadata> {
+  const { config } = await getServerStorefront();
+  const brand = config.brand?.name || 'BIGGEST';
+  return { title: `الشحن والاستبدال والاسترجاع | ${brand}`, description: 'اطلع على سياسات التوصيل والاستبدال والاسترجاع وطرق الدفع المعتمدة من المتجر.', alternates: { canonical: '/shipping-returns' } };
+}
+export default async function ShippingReturnsPage() {
+  const { config } = await getServerStorefront();
+  const policies = config.policies || {};
+  const items = [['الشحن والتوصيل',policies.shipping],['الاستبدال',policies.exchange],['الاسترجاع',policies.returns],['الدفع',policies.payment]].filter((item): item is [string,string] => typeof item[1] === 'string' && item[1].trim().length > 0);
+  return <main className="content-page policy-page" dir="rtl"><div className="content-title"><span className="fashion-kicker">CUSTOMER POLICIES</span><h1>الشحن والاستبدال والاسترجاع</h1><p>السياسات المعتمدة من إدارة {config.brand?.name || 'BIGGEST'}.</p></div>{items.length>0?<div className="policy-list">{items.map(([title,body],i)=><section key={title}><small>0{i+1}</small><div><h2>{title}</h2><p>{body}</p></div></section>)}</div>:<div className="catalog-notice">لم تعتمد الإدارة سياسات الشحن والاستبدال والاسترجاع بعد. لن نعرض شروطًا غير مؤكدة.</div>}<Link href="/contact" className="fashion-button dark">تواصل مع خدمة العملاء</Link></main>;
+}
