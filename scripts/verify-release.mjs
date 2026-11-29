@@ -18,11 +18,18 @@ async function walk(dir) {
 }
 const files = await walk(root);
 const rel = file => path.relative(root, file).replaceAll(path.sep, '/');
+
+// Next.js client-boundary regression: a use-client directive must be the first statement.
+for (const file of files.filter(file => /\.(tsx|ts|jsx|js)$/.test(file))) {
+  const source = await readFile(file, 'utf8');
+  if (!/^\s*(['\"])use client\1\s*;?/.test(source)) continue;
+  const firstDirective = source.match(/^\s*(['\"])use client\1\s*;?/);
+  if (!firstDirective) failures.push(`توجيه use client ليس أول تعبير: ${rel(file)}`);
+}
+
 const hash = buffer => createHash('sha256').update(buffer).digest('hex');
 const seenContent = new Map();
-const allowedBrandCopies = new Set([
-  'brand-mark.png', 'logo-black.png', 'logo-white.png',
-]);
+const allowedBrandCopies = new Set(['brand-mark.png', 'logo-black.png', 'logo-white.png']);
 
 for (const file of files) {
   const relative = rel(file);
@@ -62,8 +69,9 @@ const catalogGrantSql = await readFile(path.join(migrationDir, '0019_biggest_cat
 if (!catalogGrantSql.includes("public.can_edit_storefront_setting(c, 'catalog')")) failures.push('Migration 0019 لا يفرض صلاحية catalog داخل RPC إنشاء المنتج.');
 const storefrontSeedSql = await readFile(path.join(migrationDir, '0017_biggest_mens_big_tall_storefront.sql'), 'utf8').catch(() => '');
 if (!storefrontSeedSql.includes("seed.setting_key <> 'policies'")) failures.push('إعداد السياسات الافتراضي يجب ألا يكون منشورًا قبل اعتماد الإدارة.');
+if (!storefrontSeedSql.includes("check (audience = 'men')") || !storefrontSeedSql.includes("check (fit_segment = 'big_tall')")) failures.push('قاعدة البيانات يجب أن تفرض فئة الرجال والمقاسات الكبيرة فقط.');
 
-// Repeated images are intentional runtime copies consumed from each app's public/assets folder.
+// Runtime brand assets are generated from the single canonical source in assets/brand.
 for (const duplicates of seenContent.values()) {
   if (duplicates.length < 2) continue;
   const isApprovedBrandAsset = duplicates.every(file => allowedBrandCopies.has(path.basename(file)) && /(^assets\/brand\/|\/public\/brand\/|^apps\/branch-agent\/assets\/brand\/)/.test(file));
@@ -71,6 +79,12 @@ for (const duplicates of seenContent.values()) {
 }
 
 // Focused Windows/runtime regression checks for the repaired application paths.
+const wishlistPage = await readFile(path.join(root, 'apps/store/src/app/wishlist/page.tsx'), 'utf8').catch(() => '');
+const wishlistLayout = await readFile(path.join(root, 'apps/store/src/app/wishlist/layout.tsx'), 'utf8').catch(() => '');
+if (!wishlistPage.startsWith("'use client';")) failures.push("Wishlist Client Component must begin with 'use client';");
+if (/export\s+const\s+metadata/.test(wishlistPage)) failures.push('Wishlist Client Component must not export metadata.');
+if (!/export\s+const\s+metadata/.test(wishlistLayout)) failures.push('Wishlist Server Layout must own route metadata.');
+
 const accountPage = await readFile(path.join(root, 'apps/store/src/app/account/page.tsx'), 'utf8').catch(() => '');
 const accountLayout = await readFile(path.join(root, 'apps/store/src/app/account/layout.tsx'), 'utf8').catch(() => '');
 if (!accountPage.startsWith("'use client';")) failures.push("apps/store/src/app/account/page.tsx must begin with 'use client';");
@@ -85,8 +99,28 @@ for (const name of requiredPanels) {
     failures.push(`Dashboard panel ${name} is missing or not exported from dashboard-panels.tsx.`);
   }
 }
+const syncScript = await readFile(path.join(root, 'scripts/sync-brand-assets.mjs'), 'utf8').catch(() => '');
+for (const target of ['apps/admin/public/brand', 'apps/store/public/brand', 'apps/branch-agent/assets/brand']) {
+  if (!syncScript.includes(target)) failures.push(`Brand asset sync does not provision ${target}.`);
+}
+for (const relPackage of ['apps/admin/package.json', 'apps/store/package.json', 'apps/branch-agent/package.json']) {
+  const pkg = JSON.parse(await readFile(path.join(root, relPackage), 'utf8'));
+  if (!pkg.scripts?.dev?.includes('node ../../scripts/sync-brand-assets.mjs') || !pkg.scripts?.build?.includes('node ../../scripts/sync-brand-assets.mjs')) failures.push(`${relPackage} must explicitly generate canonical brand assets in dev/build scripts.`);
+}
+const apiSource = await readFile(path.join(root, 'apps/api/src/index.ts'), 'utf8').catch(() => '');
+if (!apiSource.includes("app.patch('/v1/admin/branches/:branchId'")) failures.push('API branch update endpoint is missing.');
+if (!apiSource.includes("app.post('/v1/admin/storefront/media'")) failures.push('Storefront image upload endpoint is missing.');
+if (!apiSource.includes('function publicMediaBase') || !apiSource.includes("parsed.protocol !== 'https:'")) failures.push('Public media URLs must be validated as HTTPS without credentials/query strings.');
+if (!apiSource.includes("'/v1/store/catalog', '/v1/storefront/public'")) failures.push('Public catalog and storefront config must use the same short cache window.');
+const robotsSource = await readFile(path.join(root, 'apps/store/src/app/robots.ts'), 'utf8').catch(() => '');
+if (robotsSource.includes("'/cart'") || robotsSource.includes("'/checkout'") || robotsSource.includes("'/account'")) failures.push('Do not disallow noindex pages in robots.txt; let crawlers read their noindex metadata.');
+if (!apiSource.includes("authorizedStorefrontEditor(c, 'branches')")) failures.push('Branch updates must enforce the branches content grant.');
+if (!/\.eq\('audience',\s*'men'\)/.test(apiSource) || !/\.eq\('fit_segment',\s*'big_tall'\)/.test(apiSource)) failures.push('Store catalog API must expose men + big_tall products only.');
+const storeEnv = await readFile(path.join(root, 'apps/store/src/lib/store-env.ts'), 'utf8').catch(() => '');
+const clientCatalog = await readFile(path.join(root, 'apps/store/src/lib/use-catalog.ts'), 'utf8').catch(() => '');
+if (!storeEnv.includes('getPublicApiBase') || !clientCatalog.includes("from './store-env'")) failures.push('Client catalog must import only the small public API URL helper, not the server data module.');
 const branchPackage = JSON.parse(await readFile(path.join(root, 'apps/branch-agent/package.json'), 'utf8'));
-if (branchPackage.scripts?.dev !== 'node scripts/dev.cjs') failures.push('Branch Agent dev script must use the PowerShell-safe Node runner.');
+if (!branchPackage.scripts?.dev?.includes('node scripts/dev.cjs')) failures.push('Branch Agent dev script must use the PowerShell-safe Node runner.');
 if (!branchPackage.scripts?.['repair:electron']) failures.push('Branch Agent is missing its Electron repair script.');
 const branchRunner = await readFile(path.join(root, 'apps/branch-agent/scripts/dev.cjs'), 'utf8').catch(() => '');
 if (!branchRunner.includes("['run', 'build']") || !branchRunner.includes("['exec', 'electron', '.']")) failures.push('Branch Agent dev runner does not build TypeScript before launching Electron.');
@@ -94,10 +128,10 @@ const serverAgent = await readFile(path.join(root, 'apps/server-agent/src/index.
 if (!serverAgent.includes('resolvePgDumpExecutable') || !serverAgent.includes("error.code === 'ENOENT'")) failures.push('Server Agent must detect pg_dump and handle ENOENT.');
 
 for (const required of [
-  'apps/admin/public/brand/brand-mark.png',
-  'apps/store/public/brand/brand-mark.png',
-  'apps/store/public/brand/logo-black.png',
-  'apps/store/public/brand/logo-white.png',
+  'assets/brand/brand-mark.png',
+  'assets/brand/logo-black.png',
+  'assets/brand/logo-white.png',
+  'scripts/sync-brand-assets.mjs',
   'docs/ORIGINAL-REQUIREMENTS.md',
   'docs/STOREFRONT-CONTENT-MANAGEMENT.md',
 ]) if (!files.some(file => rel(file) === required)) failures.push(`ملف أساسي مفقود: ${required}`);

@@ -2,14 +2,16 @@ import { normalizeCategories, normalizeProducts } from './catalog';
 import type { Product, StoreCategory } from './catalog';
 import type { StoreBranch, StorefrontConfig } from './storefront';
 
-const apiBase = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+import { getPublicApiBase } from './store-env';
+
+const apiBase = getPublicApiBase();
 
 export async function getServerStoreData(): Promise<{ products: Product[]; categories: StoreCategory[]; config: StorefrontConfig; branches: StoreBranch[]; live: boolean }> {
   if (!apiBase) return { products: [], categories: [], config: {}, branches: [], live: false };
   try {
     const [catalogResponse, configResponse] = await Promise.all([
-      fetch(`${apiBase}/v1/store/catalog`, { next: { revalidate: 60 } }),
-      fetch(`${apiBase}/v1/storefront/public`, { next: { revalidate: 300 } }),
+      fetch(`${apiBase}/v1/store/catalog`, { next: { revalidate: 15 }, signal: AbortSignal.timeout(10_000) }),
+      fetch(`${apiBase}/v1/storefront/public`, { next: { revalidate: 15 }, signal: AbortSignal.timeout(10_000) }),
     ]);
     const [catalog, storefront] = await Promise.all([
       catalogResponse.ok ? catalogResponse.json() : Promise.resolve({}),
@@ -31,7 +33,7 @@ export async function getServerStoreData(): Promise<{ products: Product[]; categ
 export async function getServerStorefront(): Promise<{ config: StorefrontConfig; branches: StoreBranch[] }> {
   if (!apiBase) return { config: {}, branches: [] };
   try {
-    const response = await fetch(`${apiBase}/v1/storefront/public`, { next: { revalidate: 300 } });
+    const response = await fetch(`${apiBase}/v1/storefront/public`, { next: { revalidate: 15 }, signal: AbortSignal.timeout(10_000) });
     if (!response.ok) return { config: {}, branches: [] };
     const data = await response.json();
     return { config: data.config || {}, branches: Array.isArray(data.branches) ? data.branches : [] };
@@ -53,5 +55,5 @@ export function getStoreBaseUrl() {
   if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
     throw new Error('NEXT_PUBLIC_STORE_URL must use HTTPS in production.');
   }
-  return value.replace(/\/$/, '');
+  return parsed.origin + parsed.pathname.replace(/\/$/, '');
 }

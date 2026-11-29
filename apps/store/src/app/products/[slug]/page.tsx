@@ -15,7 +15,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return {
     title, description,
     alternates: { canonical: `/products/${encodeURIComponent(product.slug)}` },
-    openGraph: { title, description, type: 'website', locale: 'ar_EG', images: image ? [image] : [] },
+    openGraph: { title, description, type: 'website', locale: 'ar_EG', siteName: brandName, url: `/products/${encodeURIComponent(product.slug)}`, images: image ? [{ url: image, alt: product.name }] : [] },
+    twitter: { card: 'summary_large_image', title, description, images: image ? [image] : [] },
   };
 }
 

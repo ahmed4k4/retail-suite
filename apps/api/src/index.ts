@@ -25,6 +25,13 @@ const dbFor = (env: Env) => {
   if (!env.SUPABASE_URL || !secret) throw new Error('SUPABASE_SERVER_SECRET_MISSING');
   return createClient(env.SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
 };
+function publicMediaBase(value?: string) {
+  try {
+    const parsed = new URL(value || '');
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) return '';
+    return parsed.origin + parsed.pathname.replace(/\/$/, '');
+  } catch { return ''; }
+}
 const jsonError = (code: string, status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 503, message?: string) => ({ error: code, ...(message ? { message } : {}) });
 
 async function sha256Hex(value: string) {
@@ -83,7 +90,7 @@ app.use('*', async (c, next) => {
   c.header('X-Request-Id', requestId);
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-  c.header('Cache-Control', c.req.method === 'GET' && c.req.path === '/v1/store/catalog' ? 'public, max-age=60, s-maxage=120, stale-while-revalidate=300' : 'no-store');
+  c.header('Cache-Control', c.req.method === 'GET' && ['/v1/store/catalog', '/v1/storefront/public'].includes(c.req.path) ? 'public, max-age=15, s-maxage=15, stale-while-revalidate=15' : 'no-store');
   await next();
 });
 
@@ -207,10 +214,65 @@ app.post('/v1/admin/branches', async c => {
   return c.json({ ok: true, branchId: data }, 201);
 });
 
+app.patch('/v1/admin/branches/:branchId', async c => {
+  const auth = await authorizedStorefrontEditor(c, 'branches');
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  const schema = z.object({ name: z.string().trim().min(2).max(100), active: z.boolean() }).strict();
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json(jsonError('INVALID_BRANCH_DETAILS', 400, 'راجع اسم الفرع وحالته.'), 400);
+  const branchId = c.req.param('branchId');
+  const { data: before, error: readError } = await auth.db.from('branches')
+    .select('id,code,name,active').eq('id', branchId).eq('company_id', auth.profile.company_id).maybeSingle();
+  if (readError) return c.json(jsonError('BRANCH_LOOKUP_FAILED', 503), 503);
+  if (!before) return c.json(jsonError('BRANCH_NOT_FOUND', 404, 'الفرع غير موجود داخل الشركة.'), 404);
+  const { data, error } = await auth.db.from('branches').update(parsed.data)
+    .eq('id', branchId).eq('company_id', auth.profile.company_id)
+    .select('id,code,name,active').single();
+  if (error) return c.json(jsonError('BRANCH_UPDATE_FAILED', 422, 'تعذر حفظ بيانات الفرع.'), 422);
+  await auth.db.from('audit_logs').insert({
+    company_id: auth.profile.company_id, actor_id: auth.profile.id,
+    action: 'branch.updated', entity: 'branch', entity_id: branchId,
+    before_data: before, after_data: data,
+  });
+  return c.json({ ok: true, branch: data });
+});
+
+app.post('/v1/admin/storefront/media', async c => {
+  const body = await c.req.parseBody().catch(() => ({}));
+  const file = body.file;
+  const settingKey = String(body.settingKey || '');
+  if (!['brand', 'homepage', 'seo'].includes(settingKey)) return c.json(jsonError('INVALID_MEDIA_SCOPE', 400), 400);
+  const auth = await authorizedStorefrontEditor(c, settingKey);
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  const publicBase = publicMediaBase(c.env.R2_PUBLIC_URL);
+  if (!c.env.PRODUCT_MEDIA || !publicBase) return c.json(jsonError('STOREFRONT_MEDIA_NOT_CONFIGURED', 503, 'تخزين صور المتجر غير مهيأ أو أن رابط الصور العام ليس HTTPS.'), 503);
+  if (!(file instanceof File)) return c.json(jsonError('IMAGE_REQUIRED', 400), 400);
+  if (file.size < 1 || file.size > 6 * 1024 * 1024) return c.json(jsonError('IMAGE_SIZE_INVALID', 413, 'حجم الصورة يجب ألا يتجاوز 6 ميجابايت.'), 413);
+  const mime = file.type.toLowerCase();
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return c.json(jsonError('IMAGE_TYPE_NOT_ALLOWED', 415, 'الصيغ المسموحة JPG وPNG وWebP فقط.'), 415);
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  const webp = bytes.length > 12 && String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+  if (!(jpeg || png || webp)) return c.json(jsonError('IMAGE_CONTENT_INVALID', 415, 'محتوى الملف لا يطابق صيغة صورة مدعومة.'), 415);
+  const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/png' ? 'png' : 'webp';
+  const storageKey = `${auth.profile.company_id}/storefront/${settingKey}/${crypto.randomUUID()}.${extension}`;
+  try {
+    await c.env.PRODUCT_MEDIA.put(storageKey, buffer, { httpMetadata: { contentType: mime, cacheControl: 'public, max-age=31536000, immutable' } });
+    const url = `${publicBase}/${storageKey}`;
+    await auth.db.from('audit_logs').insert({ company_id: auth.profile.company_id, actor_id: auth.profile.id, action: 'storefront.media_uploaded', entity: 'storefront_setting', entity_id: settingKey, after_data: { storageKey, url, mime, size: file.size } });
+    return c.json({ ok: true, url, storageKey }, 201);
+  } catch {
+    return c.json(jsonError('STOREFRONT_MEDIA_UPLOAD_FAILED', 503, 'تعذر رفع الصورة إلى التخزين. حاول مرة أخرى.'), 503);
+  }
+});
+
 app.post('/v1/admin/models/:modelId/images', async c => {
   const auth = await authorizedStorefrontEditor(c, 'catalog');
   if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
-  if (!c.env.PRODUCT_MEDIA || !c.env.R2_PUBLIC_URL) return c.json(jsonError('PRODUCT_MEDIA_NOT_CONFIGURED', 503, 'تخزين صور المنتجات غير مهيأ.'), 503);
+  const publicBase = publicMediaBase(c.env.R2_PUBLIC_URL);
+  if (!c.env.PRODUCT_MEDIA || !publicBase) return c.json(jsonError('PRODUCT_MEDIA_NOT_CONFIGURED', 503, 'تخزين صور المنتجات غير مهيأ أو أن رابط الصور العام ليس HTTPS.'), 503);
   const modelId = c.req.param('modelId');
   const { data: model } = await auth.db.from('models').select('id,company_id,name').eq('id', modelId).eq('company_id', auth.profile.company_id).maybeSingle();
   if (!model) return c.json(jsonError('MODEL_NOT_FOUND', 404), 404);
@@ -237,7 +299,7 @@ app.post('/v1/admin/models/:modelId/images', async c => {
       return c.json(jsonError('IMAGE_RECORD_FAILED', 422), 422);
     }
     await auth.db.from('audit_logs').insert({ company_id: auth.profile.company_id, actor_id: auth.profile.id, action: 'model.image_uploaded', entity: 'model', entity_id: modelId, after_data: { imageId: imageRow.id, storageKey } });
-    return c.json({ ok: true, image: { ...imageRow, url: `${c.env.R2_PUBLIC_URL.replace(/\/$/, '')}/${storageKey}` } }, 201);
+    return c.json({ ok: true, image: { ...imageRow, url: `${publicBase}/${storageKey}` } }, 201);
   } catch {
     return c.json(jsonError('IMAGE_UPLOAD_FAILED', 503, 'تعذر رفع الصورة إلى التخزين.'), 503);
   }
@@ -386,7 +448,7 @@ app.get('/v1/store/catalog', async c => {
       return c.json(jsonError('INVENTORY_UNAVAILABLE', 503), 503);
     }
   }
-  const base = c.env.R2_PUBLIC_URL?.replace(/\/$/, '');
+  const base = publicMediaBase(c.env.R2_PUBLIC_URL);
   const result = (models || []).map((model: any) => {
     const images = [...(model.model_images || [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((x: any) => base ? `${base}/${x.storage_key}` : '');
     const modelVariants = (model.variants || []).filter((v: any) => v.active).map((v: any) => ({

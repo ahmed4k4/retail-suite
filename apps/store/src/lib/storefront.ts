@@ -1,5 +1,5 @@
 export type StorefrontConfig = {
-  brand?: { name?: string; tagline?: string; description?: string; logoUrl?: string; country?: string; currency?: string };
+  brand?: { name?: string; tagline?: string; description?: string; logoUrl?: string; country?: string; currency?: string; aboutTitle?: string; aboutIntro?: string; brandStory?: string; mission?: string };
   homepage?: { announcement?: string; heroEyebrow?: string; heroTitle?: string; heroDescription?: string; heroImageUrl?: string; featuredTitle?: string; newArrivalsTitle?: string; trustLine?: string; promiseOneTitle?: string; promiseOneText?: string; promiseTwoTitle?: string; promiseTwoText?: string; promiseThreeTitle?: string; promiseThreeText?: string; featureTitle?: string; featureDescription?: string; newsletterTitle?: string; newsletterDescription?: string };
   contact?: { phone?: string; whatsapp?: string; email?: string; facebookUrl?: string; instagramUrl?: string; tiktokUrl?: string; youtubeUrl?: string; mapsUrl?: string };
   policies?: { shipping?: string; exchange?: string; returns?: string; payment?: string; lastUpdated?: string };

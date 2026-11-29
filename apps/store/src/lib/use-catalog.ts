@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { normalizeCategories, normalizeProducts, Product, StoreCategory } from './catalog';
+import { getPublicApiBase } from './store-env';
 
 type InitialCatalog = { products?: Product[]; categories?: StoreCategory[]; live?: boolean };
 export function useCatalog(initial?: InitialCatalog) {
@@ -10,7 +11,7 @@ export function useCatalog(initial?: InitialCatalog) {
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState('');
   useEffect(() => {
-    const base = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+    const base = getPublicApiBase();
     if (!base) { setLoading(false); if (!initial?.live) setError('المتجر غير مربوط بخدمة البيانات السحابية. أضف رابط API إلى إعدادات المتجر.'); return; }
     const controller = new AbortController();
     fetch(`${base}/v1/store/catalog`, { signal: controller.signal, headers: { accept: 'application/json' } })
