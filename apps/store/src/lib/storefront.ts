@@ -5,6 +5,8 @@ export type StorefrontConfig = {
   policies?: { shipping?: string; exchange?: string; returns?: string; payment?: string; lastUpdated?: string };
   seo?: { siteTitle?: string; description?: string; ogImageUrl?: string; twitterHandle?: string };
   size_guide?: { unit?: string; note?: string; sizes?: string[]; rows?: Array<Record<string, string | number>> };
+  theme?: { accent?: string; ink?: string; paper?: string; dark?: string; themeColor?: string };
+  marketing?: { metaPixelId?: string; googleSiteVerification?: string };
   navigation?: { links?: Array<{ label: string; href: string }>; footerLinks?: Array<{ label: string; href: string; group?: 'shop'|'service'|'brand' }> };
   branches?: { showBranches?: boolean; intro?: string; items?: Array<{ code: string; visible?: boolean; address?: string; phone?: string; whatsappNumber?: string; mapsUrl?: string; openingHours?: Record<string, string> }> };
 };

@@ -5,6 +5,8 @@ build
 release
 .env
 .env.*
+.dev.vars
+apps/api/.dev.vars
 !.env.example
 !.env.local.example
 !.env.local.example

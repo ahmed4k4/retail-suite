@@ -15,9 +15,10 @@ import {
   Attendance, Audit, Branches, Customers, Finance, Intake, Orders, Permissions,
   Quotas, Reports, Returns, Sales, Shifts, Stock, Transfers,
 } from './dashboard-panels';
+import { ApprovalsPanel, SystemAdminPanel, TeamAdminPanel } from './governance-panels';
 
 type Profile = { id:string; company_id:string; branch_id:string|null; full_name:string; role:string };
-type ModuleKey = 'overview'|'models'|'labels'|'intake'|'stock'|'transfers'|'sales'|'returns'|'orders'|'customers'|'branches'|'quotas'|'attendance'|'shifts'|'finance'|'reports'|'permissions'|'audit'|'settings';
+type ModuleKey = 'overview'|'models'|'labels'|'intake'|'stock'|'transfers'|'sales'|'returns'|'orders'|'customers'|'branches'|'quotas'|'attendance'|'shifts'|'finance'|'reports'|'permissions'|'audit'|'settings'|'approvals'|'team_admin'|'system_admin';
 type NavItem = { key:ModuleKey; label:string; icon:any; group:string; roles?:string[] };
 const nav:NavItem[] = [
   {key:'overview',label:'نظرة عامة',icon:LayoutDashboard,group:'الرئيسية'},
@@ -39,6 +40,9 @@ const nav:NavItem[] = [
   {key:'permissions',label:'الصلاحيات والتصاريح',icon:ShieldCheck,group:'الإدارة والتقارير'},
   {key:'audit',label:'سجل النشاط',icon:ClipboardCheck,group:'الإدارة والتقارير'},
   {key:'settings',label:'الإعدادات',icon:Settings,group:'الإدارة والتقارير'},
+  {key:'approvals',label:'الموافقات والصلاحيات',icon:ShieldCheck,group:'الحوكمة',roles:['super_admin','admin','branch_manager','stock_keeper','accountant']},
+  {key:'team_admin',label:'الموظفون والحضور (إدارة)',icon:CalendarClock,group:'الحوكمة',roles:['super_admin','admin','branch_manager']},
+  {key:'system_admin',label:'إعدادات النظام المتقدمة',icon:Settings,group:'الحوكمة',roles:['super_admin','admin']},
 ];
 const titleMap:Record<ModuleKey,{title:string;description:string;code:string}>={
  overview:{title:'نظرة عامة على النشاط',description:'مؤشرات الفروع والمبيعات والمخزون من قاعدة البيانات المركزية.',code:'BUSINESS OVERVIEW'},
@@ -59,6 +63,9 @@ const titleMap:Record<ModuleKey,{title:string;description:string;code:string}>={
  reports:{title:'التقارير والتحليلات',description:'تقارير حقيقية حسب الفترة والفرع والصنف من البيانات المسجلة.',code:'REPORTING'},
  permissions:{title:'طلبات التصريح',description:'الموافقات الحساسة لمرة واحدة مع وقت انتهاء وعدد استخدامات.',code:'ACCESS GOVERNANCE'},
  audit:{title:'سجل النشاط',description:'أثر تدقيقي للعمليات المهمة قبل وبعد التغيير.',code:'AUDIT TRAIL'},
+ approvals:{title:'الموافقات والصلاحيات',description:'صندوق التصاريح ومصفوفة الصلاحيات ومستويات العمليات الحساسة.',code:'APPROVALS & ROLES'},
+ team_admin:{title:'إدارة الموظفين والحضور',description:'الأدوار والورديات والجداول وقواعد الألوان والنقاط وتقرير الحضور.',code:'TEAM & ATTENDANCE ADMIN'},
+ system_admin:{title:'إعدادات النظام المتقدمة',description:'سجل الإعدادات وسياسة المخزون ومفاتيح التشغيل وأجهزة الفروع.',code:'SYSTEM ADMIN'},
  settings:{title:'إعدادات النظام',description:'إعدادات الشركة والسياسات وقوالب الأكواد والفواتير.',code:'SYSTEM SETTINGS'},
 };
 const fmt=(minor:number)=>new Intl.NumberFormat('ar-EG',{style:'currency',currency:'EGP',maximumFractionDigits:0}).format((minor||0)/100);
@@ -145,6 +152,7 @@ export default function Dashboard(){
         reports:()=>db.from('sales').select('id,total_minor,occurred_at,branch_id').eq('company_id',profile.company_id).eq('training',false).order('occurred_at',{ascending:false}).limit(1000),
         permissions:()=>db.from('permission_grants').select('id,permission,scope,status,reason,remaining_uses,expires_at,created_at,requester:profiles!permission_grants_requested_by_fkey(full_name),approver:profiles!permission_grants_approved_by_fkey(full_name)').eq('company_id',profile.company_id).order('created_at',{ascending:false}).limit(250),
         audit:()=>db.from('audit_logs').select('id,action,entity,entity_id,created_at,profiles(full_name),before_data,after_data').eq('company_id',profile.company_id).order('created_at',{ascending:false}).limit(300),
+        approvals:async()=>({data:[]}),team_admin:async()=>({data:[]}),system_admin:async()=>({data:[]}),
         settings:()=>db.from('settings_versions').select('id,key,value,version,change_level,created_at,profiles(full_name)').eq('company_id',profile.company_id).order('created_at',{ascending:false}).limit(300),
       };
       const result=await jobs[active]();if(result.error)throw new Error(result.error.message);setRows(result.data||[]);
@@ -203,6 +211,9 @@ export default function Dashboard(){
       {active==='reports'&&<Reports rows={rows} branches={branches}/>}
       {active==='permissions'&&<Permissions rows={filtered} profile={profile} form={permissionForm} setForm={setPermissionForm} showCreate={showCreate} onClose={()=>setShowCreate(false)} onRequest={()=>runMutation(()=>db.rpc('request_permission',{p_permission:permissionForm.permission,p_scope:permissionForm.scope,p_reason:permissionForm.reason}),'تم إرسال طلب التصريح للسوبر أدمن.')} onDecision={(id,approve)=>runMutation(()=>db.rpc('decide_permission',{p_grant:id,p_approve:approve,p_minutes:30,p_uses:1}),approve?'تمت الموافقة على التصريح لمرة واحدة.':'تم رفض الطلب.')} />}
       {active==='audit'&&<Audit rows={filtered}/>}
+      {active==='approvals'&&<ApprovalsPanel db={db} profile={profile} notify={notify}/>}
+      {active==='team_admin'&&<TeamAdminPanel db={db} profile={profile} notify={notify}/>}
+      {active==='system_admin'&&<SystemAdminPanel db={db} profile={profile} notify={notify}/>}
       {active==='settings'&&<SettingsPanel rows={filtered} template={codeTemplate} aliases={codeAliases} form={templateForm} setForm={setTemplateForm} showCreate={showCreate} onClose={()=>setShowCreate(false)} onSave={()=>runMutation(()=>db.rpc('create_code_template_version',{p_separator:templateForm.separator,p_parts:[{key:'model',label:'الموديل',kind:templateForm.modelKind,length:Number(templateForm.modelLength)},{key:'color',label:'اللون',kind:templateForm.colorKind,length:Number(templateForm.colorLength)},{key:'size',label:'المقاس',kind:templateForm.sizeKind,length:Number(templateForm.sizeLength)}],p_check_digit:templateForm.checkDigit,p_grant:templateForm.grant||null}),'تم إنشاء إصدار جديد من قالب الأكواد. راجعي طلب التصريح إذا تم تغيير بنية مستخدمة سابقًا.')} />}
       {busy&&<div className="loading-line"><span/> جارٍ تحميل البيانات أو تنفيذ العملية…</div>}
       <div className="page-footer"><span>BIGGEST RETAIL CONTROL CENTER</span><span>جميع المبالغ مخزنة بالقروش · {profile.company_id.slice(0,8)}…</span></div>

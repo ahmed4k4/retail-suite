@@ -4,6 +4,17 @@ import { StoreProvider } from '@/components/store-provider';
 import { StoreShell } from '@/components/store-shell';
 import { getServerStorefront, getStoreBaseUrl } from '@/lib/store-api';
 
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const safeHex = (value: unknown) => typeof value === 'string' && HEX.test(value) ? value : undefined;
+function themeCss(theme: Record<string, unknown> | undefined) {
+  if (!theme) return '';
+  const map: Array<[string, unknown]> = [['--accent', theme.accent], ['--ink', theme.ink], ['--paper', theme.paper], ['--dark', theme.dark], ['--store-accent', theme.accent], ['--store-ink', theme.ink], ['--store-paper', theme.paper], ['--store-deep', theme.dark]];
+  const decl = map.flatMap(([k, v]) => { const c = safeHex(v); return c ? [`${k}:${c}`] : []; });
+  return decl.length ? `:root{${decl.join(';')}}` : '';
+}
+const safeVerification = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]{10,100}$/.test(value) ? value : undefined;
+const safePixelId = (value: unknown) => typeof value === 'string' && /^\d{8,20}$/.test(value) ? value : undefined;
+
 const WEEKDAY_SCHEMA: Record<string, string> = {
   sunday: 'https://schema.org/Sunday', monday: 'https://schema.org/Monday',
   tuesday: 'https://schema.org/Tuesday', wednesday: 'https://schema.org/Wednesday',
@@ -44,11 +55,16 @@ export async function generateMetadata(): Promise<Metadata> {
     robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1, 'max-video-preview': -1 } },
   };
 }
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#111820' };
+export async function generateViewport(): Promise<Viewport> {
+  const { config } = await getServerStorefront();
+  return { width: 'device-width', initialScale: 1, themeColor: safeHex(config.theme?.themeColor) || safeHex(config.theme?.dark) || '#111820' };
+}
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { config, branches } = await getServerStorefront();
   const base = getStoreBaseUrl();
   const brand = config.brand || {};
+  const css = themeCss(config.theme as any);
+  const pixelId = safePixelId(config.marketing?.metaPixelId);
   const contact = config.contact || {};
   const social = [contact.facebookUrl, contact.instagramUrl, contact.tiktokUrl, contact.youtubeUrl].filter((value: unknown) => typeof value === 'string' && /^https:\/\//i.test(value as string));
   const organization = {
@@ -60,5 +76,5 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     ...(contact.phone || contact.email ? { contactPoint: { '@type': 'ContactPoint', contactType: 'customer service', ...(contact.phone ? { telephone: contact.phone } : {}), ...(contact.email ? { email: contact.email } : {}), availableLanguage: ['Arabic'] } } : {}),
     ...(branches.length ? { department: branches.map(branch => ({ '@type': 'ClothingStore', name: branch.name, parentOrganization: { '@id': `${base}/#organization` }, ...(branch.phone ? { telephone: branch.phone } : {}), ...(branch.address ? { address: { '@type': 'PostalAddress', streetAddress: branch.address, addressCountry: 'EG' } } : {}), ...(branch.maps_url && /^https:\/\//i.test(branch.maps_url) ? { hasMap: branch.maps_url } : {}), ...(openingHoursSpecification(branch.opening_hours) ? { openingHoursSpecification: openingHoursSpecification(branch.opening_hours) } : {}) })) } : {}),
   };
-  return <html lang="ar" dir="rtl"><body><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(organization).replace(/</g, '\\u003c') }}/><StoreProvider><StoreShell initial={{config,branches}}>{children}</StoreShell></StoreProvider></body></html>;
+  return <html lang="ar" dir="rtl"><head>{css && <style dangerouslySetInnerHTML={{ __html: css }}/>}{safeVerification(config.marketing?.googleSiteVerification) && <meta name="google-site-verification" content={safeVerification(config.marketing?.googleSiteVerification)}/>}</head><body>{pixelId && <script dangerouslySetInnerHTML={{ __html: `!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixelId}');fbq('track','PageView');` }}/>}<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(organization).replace(/</g, '\\u003c') }}/><StoreProvider><StoreShell initial={{config,branches}}>{children}</StoreShell></StoreProvider></body></html>;
 }

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
+import { assertSafeImportUrl, parseProductHtml, parseShopifyProduct, sniffImage, type ImportedProduct } from './product-import';
 
 type Env = {
   SUPABASE_URL: string;
@@ -25,6 +26,13 @@ const dbFor = (env: Env) => {
   if (!env.SUPABASE_URL || !secret) throw new Error('SUPABASE_SERVER_SECRET_MISSING');
   return createClient(env.SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
 };
+// storage_key may be an R2 object key, an https URL (linked external image) or a store-relative /demo-media/ path (demo data only).
+function resolveImageUrl(base: string, key: string) {
+  if (/^https:\/\/[^\s]+$/.test(key)) return key;
+  if (/^\/demo-media\/[A-Za-z0-9/_.-]+$/.test(key)) return key;
+  return base ? `${base}/${key}` : '';
+}
+
 function publicMediaBase(value?: string) {
   try {
     const parsed = new URL(value || '');
@@ -122,13 +130,126 @@ async function authorizedStorefrontEditor(c: any, settingKey: string) {
     .select('id,company_id,branch_id,full_name,role,active')
     .eq('id', authData.user.id).eq('active', true).maybeSingle();
   if (profileError || !profile) return { error: 'FORBIDDEN' as const };
-  if (profile.role === 'super_admin') return { db, user: authData.user, profile };
-  const { data: grant, error: grantError } = await db.from('storefront_edit_grants')
-    .select('id').eq('company_id', profile.company_id).eq('profile_id', profile.id)
-    .eq('setting_key', settingKey).is('revoked_at', null).gt('expires_at', new Date().toISOString()).maybeSingle();
-  if (grantError || !grant) return { error: 'FORBIDDEN' as const };
+  // Single source of truth: the database decides (super admin | admin with permission and 'free' level | time-boxed grant).
+  const { data: allowed, error: allowError } = await db.rpc('can_edit_storefront_setting_for', { p_user: profile.id, p_company: profile.company_id, p_key: settingKey });
+  if (allowError || allowed !== true) return { error: 'FORBIDDEN' as const };
   return { db, user: authData.user, profile };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Product import: fetch a public product page, return a normalised DRAFT, then record provenance on finalize.
+// ---------------------------------------------------------------------------------------------
+async function safeFetch(rawUrl: string, opts: { maxBytes: number; accept: string; timeoutMs?: number }) {
+  let url = assertSafeImportUrl(rawUrl);
+  for (let hop = 0; hop < 4; hop++) {
+    const res = await fetch(url.toString(), { redirect: 'manual', headers: { Accept: opts.accept, 'User-Agent': 'BIGGEST-Product-Importer/1.0 (+admin initiated)' }, signal: AbortSignal.timeout(opts.timeoutMs ?? 8000) });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error('BAD_REDIRECT');
+      url = assertSafeImportUrl(new URL(location, url).toString());
+      continue;
+    }
+    if (!res.ok) throw new Error(`UPSTREAM_${res.status}`);
+    const declared = Number(res.headers.get('content-length') || 0);
+    if (declared > opts.maxBytes) throw new Error('RESPONSE_TOO_LARGE');
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error('EMPTY_RESPONSE');
+    const chunks: Uint8Array[] = []; let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > opts.maxBytes) { await reader.cancel(); throw new Error('RESPONSE_TOO_LARGE'); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total); let o = 0;
+    for (const ch of chunks) { bytes.set(ch, o); o += ch.length; }
+    return { bytes, contentType: (res.headers.get('content-type') || '').toLowerCase(), finalUrl: url.toString() };
+  }
+  throw new Error('TOO_MANY_REDIRECTS');
+}
+
+app.post('/v1/admin/import/preview', async c => {
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  if (!hitRateLimit(`import:${auth.profile.id}`, 10, 60_000)) return c.json(jsonError('RATE_LIMITED', 429), 429);
+  const body = await c.req.json().catch(() => ({}));
+  let target: URL;
+  try { target = assertSafeImportUrl(String(body.url || '')); } catch (e: any) { return c.json(jsonError('INVALID_IMPORT_URL', 422, 'الرابط غير صالح: يجب أن يكون HTTPS عامًا.'), 422); }
+  try {
+    let product: ImportedProduct | null = null;
+    // Shopify-style stores expose structured JSON; try it first, then fall back to the page markup.
+    if (/\/products\/[^/]+$/.test(target.pathname)) {
+      try {
+        const j = await safeFetch(`${target.origin}${target.pathname}.json`, { maxBytes: 1_000_000, accept: 'application/json', timeoutMs: 6000 });
+        product = parseShopifyProduct(JSON.parse(new TextDecoder().decode(j.bytes)), target.toString());
+      } catch { product = null; }
+    }
+    if (!product) {
+      const page = await safeFetch(target.toString(), { maxBytes: 2_000_000, accept: 'text/html,application/xhtml+xml' });
+      if (!page.contentType.includes('html')) return c.json(jsonError('NOT_A_WEB_PAGE', 422, 'الرابط لا يشير إلى صفحة ويب.'), 422);
+      product = parseProductHtml(new TextDecoder().decode(page.bytes), page.finalUrl);
+    }
+    if (!product) return c.json(jsonError('NO_PRODUCT_DATA_FOUND', 422, 'لم نجد بيانات منتج منظمة في هذه الصفحة. أدخل البيانات يدويًا.'), 422);
+    return c.json({ ok: true, product, notice: 'تأكد من امتلاكك حق استخدام النص والصور قبل الحفظ. يُحفظ المنتج كمسودة غير منشورة.' });
+  } catch (e: any) {
+    const code = String(e?.message || 'FETCH_FAILED');
+    return c.json(jsonError('IMPORT_FETCH_FAILED', 422, `تعذر جلب الصفحة (${code}).`), 422);
+  }
+});
+
+const finalizeSchema = z.object({
+  modelId: z.string().uuid(),
+  sourceUrl: z.string().url().max(2000),
+  sourceTitle: z.string().max(200).optional(),
+  rightsBasis: z.enum(['own_product', 'supplier_permission', 'licensed', 'public_domain']),
+  rightsNote: z.string().max(500).optional(),
+  imagesMode: z.enum(['none', 'copy', 'link']),
+  images: z.array(z.string().url().max(1000)).max(8).default([]),
+});
+
+app.post('/v1/admin/import/finalize', async c => {
+  const auth = await authorizedStorefrontEditor(c, 'catalog');
+  if ('error' in auth) return c.json(jsonError(auth.error, auth.error === 'FORBIDDEN' ? 403 : 401), auth.error === 'FORBIDDEN' ? 403 : 401);
+  const parsed = finalizeSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json(jsonError('INVALID_IMPORT_RECORD', 422), 422);
+  const input = parsed.data;
+  let source: URL;
+  try { source = assertSafeImportUrl(input.sourceUrl); } catch { return c.json(jsonError('INVALID_IMPORT_URL', 422), 422); }
+  const { data: model } = await auth.db.from('models').select('id,name,published').eq('id', input.modelId).eq('company_id', auth.profile.company_id).maybeSingle();
+  if (!model) return c.json(jsonError('MODEL_NOT_FOUND', 404), 404);
+  if (model.published) return c.json(jsonError('MODEL_ALREADY_PUBLISHED', 409, 'الاستيراد يُسجَّل على مسودات غير منشورة فقط.'), 409);
+  const publicBase = publicMediaBase(c.env.R2_PUBLIC_URL);
+  if (input.imagesMode === 'copy' && (!c.env.PRODUCT_MEDIA || !publicBase)) return c.json(jsonError('PRODUCT_MEDIA_NOT_CONFIGURED', 503, 'تخزين الصور غير مهيأ. اختر ربط الصور أو بدون صور.'), 503);
+  const { data: last } = await auth.db.from('model_images').select('sort_order').eq('model_id', input.modelId).order('sort_order', { ascending: false }).limit(1);
+  let order = Number(last?.[0]?.sort_order ?? -1) + 1;
+  const stored: string[] = []; const skipped: string[] = [];
+  for (const imageUrl of input.imagesMode === 'none' ? [] : input.images) {
+    try {
+      assertSafeImportUrl(imageUrl);
+      if (input.imagesMode === 'link') {
+        const { error } = await auth.db.from('model_images').insert({ model_id: input.modelId, storage_key: imageUrl, alt: String(model.name).slice(0, 160), sort_order: order++, origin: 'external_link', source_url: imageUrl });
+        if (error) throw error; stored.push(imageUrl); continue;
+      }
+      const img = await safeFetch(imageUrl, { maxBytes: 6 * 1024 * 1024, accept: 'image/jpeg,image/png,image/webp' });
+      const kind = sniffImage(img.bytes);
+      if (!kind) throw new Error('NOT_AN_IMAGE');
+      const key = `${auth.profile.company_id}/${input.modelId}/${crypto.randomUUID()}.${kind === 'jpeg' ? 'jpg' : kind}`;
+      await c.env.PRODUCT_MEDIA!.put(key, img.bytes.buffer.slice(img.bytes.byteOffset, img.bytes.byteOffset + img.bytes.byteLength) as ArrayBuffer, { httpMetadata: { contentType: `image/${kind}`, cacheControl: 'public, max-age=31536000, immutable' } });
+      const { error } = await auth.db.from('model_images').insert({ model_id: input.modelId, storage_key: key, alt: String(model.name).slice(0, 160), sort_order: order++, origin: 'imported_copy', source_url: imageUrl });
+      if (error) { await c.env.PRODUCT_MEDIA!.delete(key).catch(() => undefined); throw error; }
+      stored.push(key);
+    } catch { skipped.push(imageUrl); }
+  }
+  const { error: sourceError } = await auth.db.from('product_sources').upsert({
+    company_id: auth.profile.company_id, model_id: input.modelId, source_url: source.toString(), source_host: source.hostname, source_title: input.sourceTitle || null,
+    rights_basis: input.rightsBasis, rights_note: input.rightsNote || null, rights_confirmed_by: auth.profile.id,
+    images_mode: input.imagesMode === 'copy' ? 'copied_to_storage' : input.imagesMode === 'link' ? 'linked_external' : 'none', raw: { storedImages: stored.length, skippedImages: skipped.length },
+  }, { onConflict: 'model_id' });
+  if (sourceError) return c.json(jsonError('SOURCE_RECORD_FAILED', 422), 422);
+  await auth.db.from('audit_logs').insert({ company_id: auth.profile.company_id, actor_id: auth.profile.id, action: 'model.imported', entity: 'model', entity_id: input.modelId, after_data: { sourceHost: source.hostname, rightsBasis: input.rightsBasis, images: stored.length, skipped: skipped.length } });
+  return c.json({ ok: true, storedImages: stored.length, skippedImages: skipped });
+});
 
 app.patch('/v1/admin/models/:modelId', async c => {
   const auth = await authorizedStorefrontEditor(c, 'catalog');
@@ -450,7 +571,7 @@ app.get('/v1/store/catalog', async c => {
   }
   const base = publicMediaBase(c.env.R2_PUBLIC_URL);
   const result = (models || []).map((model: any) => {
-    const images = [...(model.model_images || [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((x: any) => base ? `${base}/${x.storage_key}` : '');
+    const images = [...(model.model_images || [])].sort((a: any, b: any) => a.sort_order - b.sort_order).map((x: any) => resolveImageUrl(base, String(x.storage_key || ''))).filter(Boolean);
     const modelVariants = (model.variants || []).filter((v: any) => v.active).map((v: any) => ({
       id: v.id, sku: v.sku, size: v.size, color: v.color_name, colorCode: v.color_code,
       available: Math.max(0, (stockByVariant.get(v.id) || 0) - (policy?.safety_stock || 0)),

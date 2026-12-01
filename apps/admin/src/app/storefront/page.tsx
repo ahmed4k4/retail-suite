@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowRight, Check, Clock3, Eye, RefreshCw, Save, ShieldCheck, Store, UserPlus, X } from 'lucide-react';
 import { getSupabase } from '@/lib/supabase';
 
-type SettingKey = 'brand'|'homepage'|'contact'|'policies'|'seo'|'size_guide'|'navigation'|'branches'|'catalog';
+type SettingKey = 'brand'|'homepage'|'contact'|'policies'|'seo'|'size_guide'|'navigation'|'branches'|'catalog'|'theme'|'marketing';
 type Profile = { id: string; company_id: string; full_name: string; role: string };
 type SettingRow = { id: string; setting_key: SettingKey; value: any; version: number; published: boolean; updated_at: string };
 type GrantRow = { id: string; profile_id: string; setting_key: SettingKey; expires_at: string; revoked_at: string | null; profiles?: { full_name: string; role: string } };
@@ -18,6 +18,8 @@ const groups: Array<{ key: SettingKey; title: string; description: string; examp
   { key: 'policies', title: 'الشحن والاستبدال والاسترجاع', description: 'نصوص السياسات الفعلية التي تظهر للعملاء. لا تُنشر شروط غير معتمدة.', example: { shipping: 'سياسة الشحن المعتمدة', exchange: 'سياسة الاستبدال المعتمدة', returns: 'سياسة الاسترجاع المعتمدة', payment: 'طرق الدفع المعتمدة', lastUpdated: '2026-11-28' } },
   { key: 'seo', title: 'SEO وبيانات البحث', description: 'عنوان الموقع والوصف وصورة Open Graph وحساب X. تُستخدم أيضًا في خرائط الموقع وبيانات المشاركة.', example: { siteTitle: 'BIGGEST | ملابس رجالي مقاسات كبيرة', description: 'وصف حقيقي للمنتجات والخدمات التي يقدمها المتجر.', ogImageUrl: 'https://your-image-domain/og.webp', twitterHandle: '@biggest' } },
   { key: 'size_guide', title: 'دليل المقاسات الرجالي الكبيرة', description: 'المقاسات والقياسات بالسنتيمتر. أدخل القياسات التي تم أخذها من عينات الملابس الفعلية فقط.', example: { unit: 'cm', note: 'طريقة قياس القطعة', sizes: ['2XL','3XL','4XL','5XL','6XL','7XL','8XL'], rows: [{ size: '2XL', chest: '', waist: '', length: '', shoulder: '' }] } },
+  { key: 'theme', title: 'ألوان المتجر', description: 'ألوان بصيغة HEX مكونة من 6 خانات (مثل #b58a63). القيم غير الصحيحة تُتجاهل ويُستخدم اللون الافتراضي.', example: { accent: '#b58a63', ink: '#171916', paper: '#fbfaf7', dark: '#191c18', themeColor: '#191c18' } },
+  { key: 'marketing', title: 'التسويق والتتبع', description: 'معرّف Meta Pixel (أرقام فقط) وكود التحقق من Google Search Console. اتركهما فارغين لإيقاف التتبع.', example: { metaPixelId: '', googleSiteVerification: '' } },
   { key: 'navigation', title: 'قائمة التنقل', description: 'الروابط الظاهرة في رأس المتجر. يجب أن يبدأ الرابط الداخلي بعلامة /.', example: { links: [{ label: 'الرئيسية', href: '/' }, { label: 'كل المنتجات', href: '/shop' }, { label: 'المجموعات', href: '/collections' }, { label: 'دليل المقاسات', href: '/size-guide' }, { label: 'من نحن', href: '/about' }], footerLinks: [{ label: 'كل المنتجات', href: '/shop', group: 'shop' }, { label: 'تواصل معنا', href: '/contact', group: 'service' }, { label: 'من نحن', href: '/about', group: 'brand' }] } },
   { key: 'branches', title: 'الفروع وعناوينها', description: 'أضف تفاصيل الفروع باستخدام كود الفرع الموجود في إدارة الفروع؛ لا تُعرض الفروع غير المفعّلة أو التي لم تضف تفاصيلها.', example: { showBranches: true, intro: 'زوروا أقرب فرع BIGGEST.', items: [{ code: 'CAI-01', visible: true, address: 'العنوان الفعلي للفرع', phone: '+20...', whatsappNumber: '+20...', mapsUrl: 'https://maps.google.com/...', openingHours: { saturday: '10:00-22:00' } }] } },
 ];

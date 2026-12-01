@@ -1,6 +1,6 @@
 {
   "name": "retail-operations-suite",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "packageManager": "pnpm@10.20.0",
   "scripts": {
@@ -15,10 +15,11 @@
     "test": "pnpm -r test",
     "db:push": "supabase db push --remote",
     "db:reset": "supabase db reset",
-    "skills:install": "node scripts/install-skills.mjs",
     "setup:admin-env": "powershell -ExecutionPolicy Bypass -File scripts/setup-admin-env.ps1",
     "verify:release": "node scripts/verify-release.mjs",
-    "brand:sync": "node scripts/sync-brand-assets.mjs"
+    "brand:sync": "node scripts/sync-brand-assets.mjs",
+    "test:db": "node scripts/test-db.mjs",
+    "seed:demo:generate": "node scripts/generate-demo-seed.mjs"
   },
   "devDependencies": {
     "typescript": "^5.8.3",
