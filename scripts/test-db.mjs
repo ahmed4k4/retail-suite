@@ -35,17 +35,23 @@ const out = `${result.stdout}\n${result.stderr}`;
 const passed = (out.match(/NOTICE:\s+ok - /g) || []).length;
 for (const line of out.split('\n')) if (/^== |ASSERTION FAILED|ERROR:|DETAIL:|CONTEXT:/.test(line)) console.log(line);
 if (result.status === 0) {
-  // The demo seed must apply cleanly and stay isolated in its own is_demo company.
+  // The sample data is loaded into the real BIGGEST company and must behave exactly like production data.
   const seed = psql(['-X', '-q', '-t', '-v', 'ON_ERROR_STOP=1', '-d', dbName, '-f', path.join(root, 'supabase/seed/demo.sql')]);
-  if (seed.status !== 0) { console.error(`✗ demo seed failed\n${seed.stderr}`); cleanup(); process.exit(1); }
+  if (seed.status !== 0) { console.error(`✗ sample data failed\n${seed.stderr}`); cleanup(); process.exit(1); }
   const check = psql(['-X', '-A', '-t', '-d', dbName], `select
-    (select count(*) from public.models m join public.companies c on c.id = m.company_id where c.is_demo) >= 20
-    and (select count(*) from public.models m join public.companies c on c.id = m.company_id where not c.is_demo) = 0
-    and (select count(*) from public.sales s join public.companies c on c.id = s.company_id where not c.is_demo) = 0
+    (select count(*) from public.companies) = 1
+    and (select count(*) from public.models where company_id = '10000000-0000-4000-8000-000000000001') >= 20
+    and (select count(*) from public.sales where company_id = '10000000-0000-4000-8000-000000000001') > 0
     and (select count(*) from public.inventory_balances where on_hand < 0) = 0
-    and (select count(*) from public.attendance_events) > 100;`);
-  if (check.stdout.trim() !== 't') { console.error('✗ demo seed isolation/consistency check failed'); cleanup(); process.exit(1); }
-  console.log('✓ demo seed applied and isolated from production company');
+    and (select count(*) from public.attendance_events) > 100
+    and (select count(*) from public.inventory_policy where company_id = '10000000-0000-4000-8000-000000000001') = 1
+    and (select count(*) from auth.users where email like 'demo.%' and (confirmation_token is null or recovery_token is null or email_change is null)) = 0;`);
+  if (check.stdout.trim() !== 't') { console.error('✗ sample data consistency check failed'); cleanup(); process.exit(1); }
+  // The API connects as service_role: it must be able to read what the storefront needs.
+  const api = psql(['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', dbName], `set role service_role;
+    select (select count(*) from public.storefront_settings) >= 0 and (select count(*) from public.branches) > 0 and (select count(*) from public.inventory_policy) = 1;`);
+  if (api.status !== 0 || !api.stdout.includes('t')) { console.error(`✗ service_role cannot read storefront tables\n${api.stderr}`); cleanup(); process.exit(1); }
+  console.log('✓ sample data applied as ordinary BIGGEST data; service_role can read the storefront tables');
 }
 cleanup();
 if (result.status !== 0) { console.error(`✗ database tests failed after ${passed} passing assertions`); process.exit(1); }

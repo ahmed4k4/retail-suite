@@ -12,8 +12,6 @@ type Env = {
   STORE_ORIGIN?: string;
   DEVICE_TOKEN_SECRET?: string;
   STORE_COMPANY_ID?: string;
-  /** 'demo' makes the store read the demo company (is_demo=true) when STORE_COMPANY_ID is not set. */
-  STORE_DATA_MODE?: string;
   STORE_LOCATION_ID?: string;
   STORE_WHATSAPP_NUMBER?: string;
   R2_PUBLIC_URL?: string;
@@ -29,18 +27,28 @@ const dbFor = (env: Env) => {
   return createClient(env.SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
 };
 
-// The store company is STORE_COMPANY_ID, or (when unset) the single company matching STORE_DATA_MODE (demo | production).
+// The key must be the SECRET (service role) key. A publishable/anon key reads nothing and shows up as "permission denied".
+function keyProblem(env: Env): string | null {
+  const key = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!key) return 'المفتاح السري غير مضبوط (SUPABASE_SECRET_KEY).';
+  if (key.startsWith('sb_publishable_')) return 'المفتاح المضبوط هو Publishable (عام). ضع المفتاح السري sb_secret_… من Project Settings ← API Keys.';
+  if (key.split('.').length === 3) {
+    try { const role = JSON.parse(atob(key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role; if (role !== 'service_role') return `هذا المفتاح من نوع ${role}. المطلوب service_role (المفتاح السري).`; } catch { /* opaque key */ }
+  }
+  return null;
+}
+const withHint = (message: string, env: Env) => /permission denied/i.test(message) ? `${message} — ${keyProblem(env) || 'طبّق Migration 0026 (صلاحيات service_role) من SQL Editor.'}` : message;
+// The store company is STORE_COMPANY_ID, or (when unset) the only company in the database.
 const storeCompanyCache = new Map<string, string>();
 async function resolveStoreCompany(env: Env): Promise<{ id: string } | { error: string; message: string }> {
   if (env.STORE_COMPANY_ID) return { id: env.STORE_COMPANY_ID };
-  const wantDemo = (env.STORE_DATA_MODE || '').toLowerCase() === 'demo';
-  const key = `${env.SUPABASE_URL}|${wantDemo}`;
+  const key = String(env.SUPABASE_URL);
   const cached = storeCompanyCache.get(key);
   if (cached) return { id: cached };
   try {
-    const { data, error } = await dbFor(env).from('companies').select('id').eq('is_demo', wantDemo).limit(2);
+    const { data, error } = await dbFor(env).from('companies').select('id').limit(2);
     if (error) { console.error('[store] company lookup failed', error.message); return { error: 'STORE_COMPANY_LOOKUP_FAILED', message: 'تعذر قراءة جدول الشركات: ' + error.message }; }
-    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة ${wantDemo ? 'تجريبية' : 'إنتاجية'}).` };
+    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة).` };
     storeCompanyCache.set(key, data[0].id);
     return { id: data[0].id };
   } catch (e) {
@@ -523,6 +531,8 @@ app.post('/v1/admin/staff/create', async c => {
 // Public diagnostics: says what is misconfigured without leaking secrets. Use it when the store shows 503.
 app.get('/v1/health', async c => {
   const checks: Record<string, { ok: boolean; detail?: string }> = {};
+  const problem = keyProblem(c.env);
+  checks.supabase_key_type = { ok: !problem, detail: problem || 'service_role' };
   checks.supabase_env = { ok: Boolean(c.env.SUPABASE_URL && (c.env.SUPABASE_SECRET_KEY || c.env.SUPABASE_SERVICE_ROLE_KEY)), detail: 'SUPABASE_URL + SUPABASE_SECRET_KEY' };
   if (checks.supabase_env.ok) {
     const company = await resolveStoreCompany(c.env);
@@ -542,7 +552,7 @@ app.get('/v1/health', async c => {
     }
   }
   checks.media_storage = { ok: Boolean(c.env.PRODUCT_MEDIA && publicMediaBase(c.env.R2_PUBLIC_URL)), detail: 'اختياري محليًا؛ مطلوب لرفع الصور' };
-  const ok = ['supabase_env', 'store_company', 'inventory_policy', 'storefront_settings'].every(k => checks[k]?.ok);
+  const ok = ['supabase_env', 'supabase_key_type', 'store_company', 'inventory_policy', 'storefront_settings'].every(k => checks[k]?.ok);
   return c.json({ ok, checks }, ok ? 200 : 503);
 });
 
@@ -556,7 +566,7 @@ app.get('/v1/storefront/public', async c => {
       db.from('storefront_settings').select('setting_key,value,version,updated_at').eq('company_id', storeCompanyId).eq('published', true),
       db.from('branches').select('id,code,name').eq('company_id', storeCompanyId).eq('active', true).order('name'),
     ]);
-    if (settingsError || branchesError) { console.error('[store] storefront config failed', settingsError?.message, branchesError?.message); return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر: ' + (settingsError?.message || branchesError?.message) + ' — تأكد من تطبيق كل migrations حتى 0024.'), 503); }
+    if (settingsError || branchesError) { console.error('[store] storefront config failed', settingsError?.message, branchesError?.message); return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر: ' + withHint(String(settingsError?.message || branchesError?.message), c.env) + ' — تأكد من تطبيق كل migrations حتى 0024.'), 503); }
     const config: Record<string, any> = {};
     for (const item of settings || []) config[item.setting_key] = item.value;
     const branchDetails = Array.isArray(config.branches?.items) ? config.branches.items : [];
@@ -582,8 +592,8 @@ app.get('/v1/store/catalog', async c => {
   const { data: policy, error: policyError } = await db.from('inventory_policy')
     .select('mode,included_locations,safety_stock,hide_unavailable,allow_preorder')
     .eq('company_id', companyId).maybeSingle();
-  if (policyError) console.error('[store] inventory_policy failed', policyError.message);
-  if (policyError || !policy) return c.json(jsonError('INVENTORY_POLICY_NOT_CONFIGURED', 503, 'سياسة مخزون المتجر غير مهيأة. راجع إعدادات المخزون قبل نشر الكتالوج.'), 503);
+  if (policyError) console.error('[store] inventory_policy failed', withHint(policyError.message, c.env));
+  if (policyError || !policy) return c.json(jsonError('INVENTORY_POLICY_NOT_CONFIGURED', 503, policyError ? 'تعذر قراءة سياسة المخزون: ' + withHint(policyError.message, c.env) : 'سياسة مخزون المتجر غير مهيأة. راجع إعدادات المخزون قبل نشر الكتالوج.'), 503);
   let locationIds: string[] = [];
   if (policy.mode === 1 || policy.mode === 3 || policy.mode === 2 || policy.mode === 4) {
     let locationQuery = db.from('locations').select('id').eq('company_id', companyId).eq('active', true);

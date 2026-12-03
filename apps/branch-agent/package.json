@@ -39,7 +39,9 @@
       "ui/**/*",
       "assets/**/*",
       "main.cjs",
-      "preload.cjs"
+      "preload.cjs",
+      "preload-settings.cjs",
+      "settings.cjs"
     ],
     "win": {
       "target": "nsis"

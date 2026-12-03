@@ -44,4 +44,8 @@ alter table auth.users
   add column if not exists confirmation_token text default '',
   add column if not exists recovery_token text default '',
   add column if not exists email_change_token_new text default '',
+  add column if not exists email_change_token_current text default '',
+  add column if not exists phone_change text default '',
+  add column if not exists phone_change_token text default '',
+  add column if not exists reauthentication_token text default '',
   add column if not exists email_change text default '';

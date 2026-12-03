@@ -1,87 +1,240 @@
-# BIGGEST Retail Suite 2.7.0
+# BIGGEST Retail Suite 2.8.0
 
-نظام متكامل لإدارة نشاط الملابس متعدد الفروع، مع لوحة الإدارة والمتجر الإلكتروني ونقطة بيع محلية لكل فرع وخدمة نسخ احتياطي مستقلة. أعيد بناء المشروع من الصفر؛ ملفات الهوية فقط من النسخة القديمة موجودة في `assets/brand`.
+نظام متكامل لشركة BIGGEST لملابس الرجال بالمقاسات الكبيرة: متجر إلكتروني، لوحة إدارة، برنامج نقطة بيع للفروع (يعمل دون إنترنت)، وبرنامج سيرفر محلي للنسخ الاحتياطي.
+حالة كل متطلب من ملف المتطلبات موثقة في آخر قسم من `docs/ORIGINAL-REQUIREMENTS.md`.
 
-## مراجعة 2.5.0
+---
 
-المتجر مخصص للملابس الرجالي بالمقاسات الكبيرة فقط. بيانات الكتالوج والأسعار والمتغيرات والمخزون والفروع ومحتوى البراند تأتي من Supabase عبر API، والصور من R2 أو مصادر HTTPS موثوقة تملكها BIGGEST أو لديها ترخيص لاستخدامها. إعدادات البراند والصفحة الرئيسية والتواصل والفروع والسياسات والتنقل ودليل المقاسات وSEO قابلة للتحرير من لوحة الإدارة وفق صلاحيات مؤقتة. أصول الهوية لها مصدر واحد في `assets/brand` ويتم توليد نسخ التشغيل تلقائيًا داخل أوامر dev/build. راجع `docs/RELEASE-REVIEW-2.5.0.md` و`docs/STOREFRONT-CONTENT-MANAGEMENT.md`.
+## 0) الأجزاء وأين تعمل
 
-## التطبيقات والحزم
+| الجزء | المجلد | يعمل على | الغرض |
+|---|---|---|---|
+| لوحة الإدارة | `apps/admin` | المتصفح (Next.js) | كل التحكم: منتجات، مخزون، موظفون، حضور، صلاحيات، موافقات، إعدادات المتجر |
+| المتجر | `apps/store` | المتصفح (Next.js) | الموقع الذي يراه العملاء |
+| الـ API | `apps/api` | Cloudflare Workers | واجهة المتجر والمزامنة ورفع الصور (تستخدم المفتاح السري لـ Supabase) |
+| قاعدة البيانات | `supabase/` | Supabase (PostgreSQL) | كل البيانات + الصلاحيات (RLS) + دوال العمليات |
+| برنامج الفرع | `apps/branch-agent` | جهاز الكاشير (Windows) | بيع دون إنترنت على SQLite ثم مزامنة |
+| السيرفر المحلي | `apps/server-agent` | جهاز السيرفر (Windows) | نسخ احتياطي مشفّر + واجهة إدارة |
 
-- `apps/admin` — لوحة إدارة Next.js عربية RTL، دخول Supabase، إدارة المنتجات والمتغيرات والصور، التوريد والمخزون والتسويات والتحويلات والمبيعات والمرتجعات والطلبات والعملاء والفروع والموظفين والحصص والحضور والورديات والخزائن والمصروفات والتقارير والصلاحيات والتدقيق وإعدادات الأكواد.
-- `apps/store` — واجهة بيع إلكتروني Fashion Editorial متجاوبة، تصنيفات ومنتجات ومقاسات وألوان وبحث وفرز ومفضلة وسلة وتجهيز طلب.
-- `apps/api` — Cloudflare Worker + Hono لواجهات المتجر ومزامنة الفروع ورفع الصور وإدارة الفروع وإنشاء حسابات الموظفين دون بريد.
-- `apps/branch-agent` — تطبيق Electron/Windows مع SQLite WAL، بحث SKU/باركود، بيع دون اتصال، وسائل دفع، عملاء، ورديات، حضور، مرتجعات، Outbox، مزامنة ونسخ محلي.
-- `apps/server-agent` — خدمة Windows محلية للفحوصات، النسخ المشفر، التحقق من ملفات النسخ، الاحتفاظ الدوري وتصدير XLSX.
-- `supabase/migrations` — المصدر الوحيد المعتمد لمخطط PostgreSQL وRLS ودوال الأعمال (Migration `0001`–`0024`).
-- `packages/domain` — قواعد مشتركة للأكواد والمخزون والهاتف والصلاحيات والحضور والمزامنة.
+> ملاحظة صريحة: لم يُشغَّل `next build` ولا `eslint` ولا `vitest` ولا تجربة Electron/Cloudflare في بيئة المراجعة (لا شبكة). اختبارات قاعدة البيانات (97) نجحت على PostgreSQL 16. شغّل الفحوص بنفسك قبل الإنتاج (الخطوة 9).
 
-## المتطلبات والتثبيت
+---
 
-- Node.js 22 LTS وCorepack وpnpm 10.
-- قاعدة Supabase/PostgreSQL، Cloudflare Workers وR2 للصور، وجهاز Windows 10/11 لكل نقطة بيع.
-- أنشئ `apps/admin/.env.local` و`apps/store/.env.local` من ملفات `.env.local.example` الموجودة داخل التطبيقين. انسخ `apps/api/.dev.vars.example` إلى `apps/api/.dev.vars` وضع أسرار الـ Worker هناك. ضع `SUPABASE_SECRET_KEY` في أسرار الـ Worker فقط، ولا تضعه في أي تطبيق متصفح. المفتاح القديم `SUPABASE_SERVICE_ROLE_KEY` مدعوم مؤقتًا للتوافق مع المشاريع القديمة.
+## 1) المتطلبات على جهازك
+
+1. **Node.js 22 LTS** — https://nodejs.org
+2. **pnpm**: افتح PowerShell واكتب:
+   ```powershell
+   corepack enable
+   corepack prepare pnpm@10.20.0 --activate
+   ```
+3. **Git** (اختياري)، و**PostgreSQL 16/17** على جهاز السيرفر المحلي فقط (للنسخ الاحتياطي، الخطوة 8).
+4. حساب **Supabase** (مجاني) وحساب **Cloudflare** (مجاني).
+
+فك ضغط المشروع في مسار قصير بلا مسافات إن أمكن (مثل `D:\biggest`) ثم:
 
 ```powershell
-corepack enable
-corepack prepare pnpm@10.20.0 --activate
+cd D:\biggest
 pnpm install
 ```
 
-لتشغيل كل تطبيق في نافذة Terminal منفصلة:
+---
 
+## 2) Supabase: إنشاء المشروع وجلب البيانات
+
+1. ادخل https://supabase.com ← **New project**. اختر اسمًا وكلمة مرور لقاعدة البيانات (احفظها) والمنطقة الأقرب (مثل Frankfurt).
+2. بعد الإنشاء افتح **Project Settings ← API Keys** (أو API) وانسخ:
+   - **Project URL** → مثل `https://abcd1234.supabase.co`
+   - **Publishable key** → يبدأ بـ `sb_publishable_…` (أو `anon` في المشاريع القديمة). *مفتاح عام يوضع في الواجهات.*
+   - **Secret key** → يبدأ بـ `sb_secret_…` (أو `service_role` القديم). *سري جدًا: يوضع في الـ API فقط، ولا يوضع أبدًا في admin أو store ولا يُرفع على Git.*
+3. ⚠️ خطأ شائع: وضع مفتاح **Publishable** مكان **Secret** في الـ API يسبب `permission denied for table ...`.
+
+### أين تضع هذه القيم؟
+
+| الملف | القيمة |
+|---|---|
+| `apps/admin/.env.local` | `NEXT_PUBLIC_SUPABASE_URL`، `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`، `NEXT_PUBLIC_API_URL` |
+| `apps/store/.env.local` | `NEXT_PUBLIC_API_URL`، `NEXT_PUBLIC_STORE_URL` |
+| `apps/api/.dev.vars` (محليًا) أو Worker Secrets (إنتاج) | `SUPABASE_URL`، `SUPABASE_SECRET_KEY`، `STORE_COMPANY_ID`… |
+
+انسخ كل ملف مثال: `apps/admin/.env.local.example` → `.env.local`، و`apps/store/.env.local.example` → `.env.local`، و`apps/api/.dev.vars.example` → `.dev.vars`، ثم عدّل القيم.
+
+### تطبيق قاعدة البيانات (الـ migrations)
+
+**الطريقة السهلة (لصق في المتصفح):**
 ```powershell
-pnpm dev:admin   # http://localhost:3000
-pnpm dev:store   # http://localhost:3001
-pnpm dev:api     # http://localhost:8787
-pnpm dev:branch  # Electron + local API
-pnpm dev:server  # Local backup service
+pnpm db:bundle        # ينشئ supabase/dist/all-migrations.sql
+```
+في Supabase افتح **SQL Editor ← New query** والصق محتوى `supabase/dist/all-migrations.sql` كاملًا ثم **Run**. يجب أن ينتهي بدون أخطاء.
+
+**الطريقة الأخرى (Supabase CLI):**
+```powershell
+pnpm exec supabase login
+pnpm exec supabase link --project-ref abcd1234        # الرمز الموجود في رابط المشروع
+pnpm db:push
 ```
 
-## تهيئة قاعدة البيانات والتخزين
+> إن كنت جرّبت من قبل وتريد البدء من الصفر على مشروع **تجريبي**: شغّل `supabase/reset-project.sql` في SQL Editor أولًا (يمسح كل شيء!) ثم الـ migrations.
 
-1. بعد `pnpm install`، سجّل الدخول واربط المشروع باستخدام `pnpm exec supabase login` ثم `pnpm exec supabase link --project-ref YOUR_REF`.
-2. راجع ملفات `supabase/migrations` ثم افحص خطة الترحيل على مشروع Staging باستخدام `pnpm exec supabase db push --dry-run --remote`. بعد مراجعتها شغّل `pnpm db:push`؛ هذا الأمر يطبق مجموعة الترحيلات الوحيدة مباشرة على مشروع Supabase المرتبط ويستخدم `--remote` صراحةً. Migration 0015 تمنح `authenticated` صلاحية القراءة على الجداول المحمية بـRLS؛ Migration 0016 تغلق تهيئة المدير الأولى من المتصفح، و0017–0019 تضبط متجر الرجال بمقاسات كبيرة وصلاحيات تحرير الكتالوج وتواريخ تعديل المحتوى، و0020 تمنع نشر نصوص السياسات الإرشادية قبل اعتمادها. لا تعطل RLS.
-3. أنشئ أول مستخدم Auth من Supabase Authentication → Users → Add user مع تفعيل Auto Confirm User (دون إرسال بريد)، ثم نفّذ `docs/CREATE-FIRST-SUPER-ADMIN.sql` في SQL Editor لإنشاء ملف `profiles` بدور `super_admin`.
-4. أنشئ R2 bucket باسم `biggest-product-media`، واربطه باسم `PRODUCT_MEDIA` كما في `apps/api/wrangler.toml`. أضف دومين صور عام موثوق واضبط `R2_PUBLIC_URL` في أسرار الـ Worker وملف `.dev.vars`.
-5. أنشئ فروعًا ومواقعها وخزائنها، ثم سجّل أجهزة الفروع ورموزها وتخصيصات البيع دون اتصال قبل تشغيل المزامنة.
+### البيانات التجريبية (اختيارية)
 
-## حدود الإصدار الحالي
+بعد الـ migrations: الصق `supabase/seed/demo.sql` في SQL Editor ثم Run. يحمّل 20+ موديل بصور وألوان ومقاسات، 3 فروع، موظفين، مخزون، فواتير، طلبات، وحضور.
 
-هذه نسخة تطوير متقدمة وليست إصدار ERP معتمدًا للإنتاج. تم تنفيذ واجهات ووظائف أساسية كثيرة، لكن يلزم إعداد الأسرار والبنية السحابية وتشغيل جميع migrations واختبارات تكامل على staging. المزامنة تغطي تدفقات البداية (البيع والعميل والمرتجع والحضور والورديات) ولا تغطي بعد كل أنواع الحركات والإعدادات. برنامج الفرع يحتاج تسجيل الأجهزة وتخصيص الحصص، واختبار تعارض أجهزة متعددة، وبناء مثبت Windows وتكامل طابعة حرارية حقيقي. خادم النسخ يأخذ نسخ PostgreSQL محليًا مهيأً ولا ينفذ بعد مزامنة سحابية كاملة إلى نسخة محلية. المتجر يحتاج ربط الدومين والدفع والتوصيل ومراقبة الطلبات، وميزات ETA وMeta وWhatsApp الرسمية تحتاج مزودًا ومفاتيح واعتمادًا. راجع `docs/IMPLEMENTATION-STATUS.md` و`docs/GO-LIVE-CHECKLIST.md` قبل بيانات الإنتاج.
+**مهم:** هذه البيانات تُحمَّل في شركة **BIGGEST نفسها** وتُعامَل كبيانات حقيقية تمامًا — لا علامة ولا مسار خاص. لذلك:
+- للإنتاج الحقيقي **لا تشغّل** `demo.sql`؛ أنشئ مشروع Supabase نظيفًا.
+- أنشأنا حسابات دخول جاهزة (كلمة المرور لكلها `Demo#2026-biggest`):
 
-## إصلاح إعداد Supabase وإنشاء حساب الإدارة
+| الدور | البريد |
+|---|---|
+| سوبر أدمن | `demo.super@biggest.test` |
+| مدير عام | `demo.admin@biggest.test` |
+| محاسب | `demo.accountant@biggest.test` |
+| أمين مخزن | `demo.stock@biggest.test` |
+| مدير فرع القاهرة / الإسكندرية / طنطا | `demo.manager.cairo@…` / `demo.manager.alex@…` / `demo.manager.tanta@…` (نفس النطاق `biggest.test`) |
+| كاشير | `demo.cashier.cairo1@biggest.test` … إلخ |
 
-راجع `docs/ADMIN-SUPABASE-SETUP.md`. يمكنك إنشاء ملف إعداد الإدارة تفاعليًا باستخدام `pnpm setup:admin-env` من PowerShell، أو نسخه يدويًا كما هو موضح في الدليل. ملف البيئة الخاص بلوحة الإدارة هو `apps/admin/.env.local` وليس `.env` في جذر المشروع؛ المتجر يستخدم `apps/store/.env.local`. يدعم Admin مفتاح Supabase الجديد `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` والاسم القديم `NEXT_PUBLIC_SUPABASE_ANON_KEY`. ويستخدم Worker المفتاح السري الجديد `SUPABASE_SECRET_KEY` مع دعم `SUPABASE_SERVICE_ROLE_KEY` للمشاريع القديمة فقط. تم إغلاق التسجيل الذاتي. يُنشأ أول Super Admin يدويًا عبر Auth Users + SQL موضح في `docs/CREATE-FIRST-SUPER-ADMIN.sql`. بعد ذلك ينشئ السوبر أدمن ومدير النظام حسابات الموظفين من لوحة الإدارة باستخدام Worker و`auth.admin.createUser` مع `email_confirm: true` دون إرسال بريد. Migration 0016 تلغي صلاحية استدعاء مسار التهيئة القديم من المتصفح.
+### حساب سوبر أدمن حقيقي (بدون بيانات تجريبية)
 
-## صفحات المتجر
+Supabase ← **Authentication ← Users ← Add user** (فعّل Auto Confirm)، ثم شغّل `docs/CREATE-FIRST-SUPER-ADMIN.sql` في SQL Editor بعد وضع بريدك فيه.
 
-الرئيسية، كل المنتجات، وصل حديثًا، فهرس المجموعات وصفحاتها، البحث والفلترة، تفاصيل المنتج، المفضلة، الحقيبة، إتمام الطلب، متابعة الطلب، من نحن، تواصل معنا، الشحن والاستبدال، ودليل المقاسات. 
+---
 
-## قواعد كتالوج BIGGEST
+## 3) Cloudflare: الحساب والـ R2 والـ API
 
-- المتجر مخصص لملابس الرجال بمقاسات كبيرة فقط (`audience=men`, `fit_segment=big_tall`). يفرض ذلك Trigger في قاعدة البيانات، ويمنع API عرض غير ذلك.
-- لا يُنشَر أي موديل تلقائيًا. يجب مراجعة الاسم والتصنيف والصور والمتغيرات والسعر وبيانات SEO والمخزون ثم تفعيل `published`. Migration `0018` تجعل الموديلات الموجودة مسودات للمراجعة لمرة واحدة.
-- بيانات الموقع والفروع والعناوين وأرقام الهاتف وواتساب وروابط فيسبوك وإنستجرام وتيك توك ويوتيوب والسياسات والتنقل والفوتر ودليل المقاسات قابلة للتحرير حسب مجموعات الصلاحيات من صفحة `بيانات المتجر والبراند`.
-- لا يحتوي المتجر على كتالوج أو مخزون تجريبي ثابت. كتالوج المنتجات والصور والأسعار والتوفر تُقرأ من Supabase وR2 عبر API. يلزم إدخال منتجات BIGGEST الحقيقية ورفع صورها الأصلية أو المرخصة. لا يتم نسخ صور أو أسعار أو أوصاف من متاجر منافسة.
-- في الإنتاج، `NEXT_PUBLIC_STORE_URL` إلزامي ويجب أن يكون HTTPS؛ يمنع التطبيق بناء canonical أو sitemap على localhost.
-- راجع `docs/STOREFRONT-CONTENT-MANAGEMENT.md` قبل إدخال محتوى المتجر ونشر أول موديل.
+1. أنشئ حسابًا على https://dash.cloudflare.com (مجاني).
+2. سجّل الدخول من الجهاز:
+   ```powershell
+   cd apps\api
+   pnpm exec wrangler login
+   ```
+3. **R2 (تخزين الصور):** Cloudflare ← **R2 Object Storage ← Create bucket** باسم `biggest-product-media`. (يتطلب إضافة بطاقة دفع لتفعيل R2، والاستخدام الصغير مجاني.) لعرض الصور علنًا: داخل الـ bucket ← **Settings ← Public access** ← اربط دومينًا فرعيًا (مثل `images.example.com`) وانسخه إلى `R2_PUBLIC_URL`. محليًا لا حاجة لهذا: `wrangler dev` ينشئ R2 محليًا.
+4. **القيم المحلية:** في `apps/api/.dev.vars`:
+   ```
+   SUPABASE_URL=https://abcd1234.supabase.co
+   SUPABASE_SECRET_KEY=sb_secret_...
+   ADMIN_ORIGIN=http://localhost:3000
+   STORE_ORIGIN=http://localhost:3001
+   DEVICE_TOKEN_SECRET=<نص عشوائي 32+ حرفًا>
+   STORE_COMPANY_ID=10000000-0000-4000-8000-000000000001
+   STORE_WHATSAPP_NUMBER=2010xxxxxxxx
+   R2_PUBLIC_URL=https://images.example.com
+   ```
+   `STORE_COMPANY_ID` هو معرّف شركة BIGGEST التي تنشئها الـ migrations — اتركه كما هو.
+5. **للنشر (إنتاج):**
+   ```powershell
+   cd apps\api
+   pnpm exec wrangler secret put SUPABASE_SECRET_KEY
+   pnpm exec wrangler secret put DEVICE_TOKEN_SECRET
+   pnpm exec wrangler secret put SUPABASE_URL
+   pnpm exec wrangler secret put STORE_COMPANY_ID
+   pnpm exec wrangler deploy
+   ```
+   سيعطيك رابطًا مثل `https://retail-suite-api.<حسابك>.workers.dev` — ضعه في `NEXT_PUBLIC_API_URL` للوحة والمتجر، وضع رابطي اللوحة والمتجر في `ADMIN_ORIGIN` و`STORE_ORIGIN`.
 
+---
 
-## إصلاحات Windows ومسارات التطوير
+## 4) التشغيل المحلي
 
-تم فصل Metadata الخاصة بمسار `/account` إلى Server Layout، وأصبحت الصفحة نفسها Client Component. تستورد لوحة الإدارة جميع الوحدات التشغيلية من `apps/admin/src/components/dashboard-panels.tsx`. يعالج Server Agent غياب `pg_dump` برسالة واضحة ويبحث في `PATH` ومسارات PostgreSQL القياسية في Windows، ويمكن تثبيت مساره عبر `PG_DUMP_PATH`. لإصلاح Electron وبناء نقطة البيع وتشغيل اختبار النسخ الاحتياطي اتبع الأوامر خطوة بخطوة في `docs/WINDOWS-DEVELOPMENT-TROUBLESHOOTING.md`.
+كل أمر في نافذة PowerShell منفصلة من مجلد المشروع:
 
+```powershell
+pnpm dev:api     # http://127.0.0.1:8787  (يجب أن يعمل أولًا)
+pnpm dev:admin   # http://localhost:3000  ← لوحة الإدارة
+pnpm dev:store   # http://localhost:3001  ← المتجر
+```
 
-## الحوكمة والبيانات التجريبية والاختبارات (2.7.0)
+افحص الـ API: افتح **http://127.0.0.1:8787/v1/health**. كل البنود يجب أن تكون `ok: true` (نوع المفتاح، الشركة، سياسة المخزون، إعدادات المتجر، الموديلات). أي بند فاشل يشرح السبب بالعربية.
 
-- **حالة كل متطلب:** آخر قسم في `docs/ORIGINAL-REQUIREMENTS.md` («حالة التنفيذ الفعلية»).
-- **لوحة الإدارة:** مجموعة «الحوكمة» تضم الموافقات والصلاحيات، إدارة الموظفين والحضور، وإعدادات النظام المتقدمة.
-- **اختبارات قاعدة البيانات:** `PGHOST=... PGUSER=... pnpm test:db` — ينشئ قاعدة مؤقتة، يطبق كل الـ migrations، يشغّل اختبارات الحوكمة والحضور والكتالوج، ثم يطبق البيانات التجريبية ويتحقق من عزلها.
-- **البيانات التجريبية:** `supabase/seed/demo.sql` (تُولَّد بـ `pnpm seed:demo:generate`) تنشئ شركة منفصلة `is_demo=true`. لا تشغّلها على قاعدة الإنتاج؛ الحارس يرفض ذلك.
-- **قبل النشر:** `pnpm install && pnpm build && pnpm lint && pnpm test && pnpm test:db`.
+ثم سجّل الدخول للوحة بأحد حسابات الجدول أعلاه.
 
-## استكشاف أخطاء المتجر (503)
-1. افتح `http://127.0.0.1:8787/v1/health` — يعرض أي فحص فشل (مفاتيح Supabase، الشركة، سياسة المخزون، إعدادات المتجر المنشورة، الموديلات).
-2. محليًا مع البيانات التجريبية: في `apps/api/.dev.vars` اترك `STORE_COMPANY_ID=` فارغًا وضع `STORE_DATA_MODE=demo`. في الإنتاج ضع `STORE_COMPANY_ID` صراحةً.
-3. طبّق كل migrations حتى `0025` ثم `supabase/seed/demo.sql` (للتجربة فقط).
+---
+
+## 5) النشر على الإنترنت (ملخص)
+
+- **المتجر واللوحة (Next.js):** Vercel أو Cloudflare Pages. أضف نفس متغيرات `.env.local` في إعدادات المشروع (Environment Variables). في الإنتاج `NEXT_PUBLIC_STORE_URL` إلزامي وبـ HTTPS.
+- **الـ API:** `wrangler deploy` كما في الخطوة 3.
+- بعد النشر: Supabase ← **Authentication ← URL Configuration** وأضف رابط اللوحة في Site URL/Redirect URLs.
+- راجع `docs/GO-LIVE-CHECKLIST.md` قبل فتح المتجر للعملاء.
+
+---
+
+## 6) أول استخدام للوحة الإدارة
+
+1. **إعدادات المتجر:** الهوية والشعار، الصفحة الرئيسية، التواصل، الفروع، السياسات، SEO، الألوان، التسويق. قائمة «جاهزية المتجر» أعلى الصفحة تخبرك بما ينقص.
+2. **المنتجات:** الموديلات ← إضافة، أو **استيراد منتج من رابط** (إعدادات المتجر ← الكتالوج) كمسودة مع إقرار حقك في الاستخدام. لا يُنشر شيء تلقائيًا.
+3. **الحوكمة:** الموافقات والصلاحيات (مصفوفة الأدوار + مستوى كل عملية حساسة)، الموظفون والحضور (ورديات، جداول، ألوان ونقاط، غياب، إغلاق شهر، تقرير)، إعدادات النظام المتقدمة (سجل الإعدادات، سياسة مخزون المتجر، مفاتيح الطوارئ، **تسجيل أجهزة الفروع**).
+
+---
+
+## 7) برنامج الفرع (جهاز الكاشير)
+
+1. من لوحة الإدارة ← إعدادات النظام المتقدمة ← **أجهزة الفروع** ← أدخل معرف جهاز (مثل `pos-cairo-01`) واختر الفرع ← **تسجيل**. سيظهر **رمز الجهاز مرة واحدة فقط** — انسخه.
+2. على جهاز التطوير: `pnpm --filter @suite/branch-agent package:win` ينتج ملف التثبيت `Setup … .exe` داخل `apps/branch-agent/dist`. ثبّته على جهاز الكاشير (يسمح باختيار مكان التثبيت).
+3. **أول تشغيل:** من أيقونة البرنامج بجوار الساعة ← **إعدادات البرنامج (للمسؤول)**:
+   - أنشئ **رمز المسؤول** (6 خانات فأكثر).
+   - **مكان حفظ البيانات** و**مكان النسخ الاحتياطية** (يمكن اختيار قرص آخر).
+   - **رابط الـ API** (عنوان Worker)، **معرّف الجهاز** و**رمز الجهاز** من الخطوة 1، **معرّف الفرع** و**معرّف موقع مخزون الفرع** (انسخهما من Supabase ← Table Editor ← `branches` / `locations`)، **مفتاح تشفير النسخ**.
+   - **حفظ وإعادة تشغيل**.
+4. لا حاجة لأي ملف `.env` على جهاز الكاشير: الإعدادات تُحفظ في `C:\ProgramData\BIGGEST\Branch\branch-settings.json`. لا يمكن لغير المسؤول (بدون الرمز) فتحها أو تغييرها. عند تغيير مكان البيانات انسخ ملف `branch.sqlite` للمكان الجديد.
+5. العمل دون إنترنت: البيع يُسجَّل محليًا ويُرسَل تلقائيًا عند عودة الاتصال.
+
+---
+
+## 8) برنامج السيرفر المحلي (النسخ الاحتياطي)
+
+**ما يحتاجه الجهاز:** PostgreSQL مثبّت محليًا (قاعدة المرآة التي تريد نسخها) وأداة `pg_dump` (تأتي معه، مثل `C:\Program Files\PostgreSQL\17\bin\pg_dump.exe`).
+
+```powershell
+pnpm --filter @suite/server-agent build
+cd apps\server-agent
+node dist\index.js
+```
+
+ثم افتح **http://127.0.0.1:4399** — واجهة البرنامج:
+- أول مرة: اختر **كلمة مرور المسؤول** (8 أحرف فأكثر).
+- **الحالة:** اتصال القاعدة، pg_dump، المساحة الحرة، مكان البيانات.
+- **النسخ الاحتياطية:** نسخة الآن (يومية/أسبوعية/شهرية)، قائمة النسخ، **تحقق** من سلامة نسخة.
+- **الإعدادات:** مكان حفظ البيانات ومكان النسخ، المنفذ، رابط القاعدة (مع زر اختبار الاتصال)، مسار pg_dump، **توليد مفتاح تشفير ورمز API عشوائيين**، عدد النسخ المحفوظة وجداول التشغيل، تغيير كلمة المرور، **إعادة التشغيل**.
+- **السجل:** آخر الأحداث والأخطاء.
+
+الإعدادات تُحفظ في `C:\ProgramData\BIGGEST\server-agent\server-config.json` (خارج مجلد البرنامج، فلا تضيع بالتحديث) وتسري بعد إعادة التشغيل. **احفظ مفتاح التشفير في مكان آمن: بدونه لا تُفتح النسخ.**
+
+**تشغيله تلقائيًا مع Windows:** استخدم Task Scheduler (At startup) لتشغيل `node dist\index.js` من المجلد، أو أداة NSSM لتثبيته كخدمة. الواجهة تعمل على `127.0.0.1` فقط (من نفس الجهاز).
+
+---
+
+## 9) الاختبارات — ماذا تفعل بها؟
+
+```powershell
+pnpm install
+pnpm build        # يبني كل التطبيقات
+pnpm lint         # فحص الأنواع TypeScript
+pnpm test         # اختبارات الوحدات (vitest)
+pnpm test:db      # اختبارات قاعدة البيانات (تحتاج PostgreSQL محلي، اقرأ supabase/tests/README.md)
+pnpm verify:release
+```
+
+**ملفات `supabase/tests/*.sql` لا تُنسخ إلى Supabase.** هي اختبارات يشغّلها `pnpm test:db` على قاعدة PostgreSQL محلية مؤقتة. الأكواد التي تضعها في Supabase هي: `supabase/migrations` (أو الملف المجمّع `supabase/dist/all-migrations.sql`) ثم اختياريًا `supabase/seed/demo.sql`.
+
+---
+
+## 10) حل المشاكل الشائعة
+
+| المشكلة | السبب والحل |
+|---|---|
+| المتجر 503 / `/v1/store/catalog` | افتح `http://127.0.0.1:8787/v1/health` وانظر البند الفاشل. |
+| `permission denied for table …` في الـ API | (1) المفتاح في `SUPABASE_SECRET_KEY` ليس السري (انظر `supabase_key_type` في `/v1/health`)، أو (2) أُعيد إنشاء schema public فضاعت الصلاحيات: طبّق `supabase/migrations/0026_service_role_grants_and_auth_repair.sql`. |
+| تسجيل الدخول للوحة يعطي 500 من `auth/v1/token` | مستخدمون أُنشئوا بـ SQL بأعمدة token فارغة (NULL). نفس الملف `0026` يصلحها، أو أعد التحميل بعد `reset-project.sql`. |
+| `INSUFFICIENT_STOCK` أثناء `demo.sql` | كان بسبب رصيد المخزن؛ أُصلح في هذا الإصدار. أعد توليد الملف `pnpm seed:demo:generate` واستخدم الجديد. |
+| `column ... is ambiguous` في الطلبات | أُصلح في Migration 0024. |
+| لوحة الإدارة تظهر CORS | تأكد أن `ADMIN_ORIGIN` في الـ API = رابط اللوحة بالضبط (بلا `/` أخيرة). |
+| الصور لا تظهر | تأكد من `R2_PUBLIC_URL` وأن الـ bucket عليه Public access. صور العينات تأتي من `/demo-media` داخل المتجر ولا تحتاج R2. |
+
+---
+
+## 11) حدود معروفة (بصراحة)
+
+- الـ RPCs القديمة (قبل Migration 0021) ما زالت تتحقق من الدور مباشرة؛ الجديدة فقط تستخدم مصفوفة الصلاحيات القابلة للتعديل.
+- تقارير المبيعات تعمل على آخر 1000 فاتورة محمّلة.
+- الدفع الإلكتروني والشحن غير مربوطين بمزوّد (الطلب يُتابَع عبر واتساب).
+- Electron وCloudflare وNext build لم تُجرَّب في بيئة المراجعة — شغّل الخطوة 9 وأرسل لي أي خطأ يظهر.

@@ -5,11 +5,16 @@ const fs = require('node:fs');
 const dotenv = require('dotenv');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+const settingsStore = require('./settings.cjs');
+// Settings saved from the admin screen (ProgramData\BIGGEST\Branch) win over .env so an installed copy needs no .env file.
+let currentSettings = settingsStore.load(app);
+settingsStore.applyToEnv(currentSettings);
 let win;
+let settingsWin;
 let tray;
 let server;
 let quitting = false;
-const api = `http://127.0.0.1:${process.env.BRANCH_PORT || 4317}`;
+const api = `http://127.0.0.1:${process.env.BRANCH_PORT || 4317}`; // evaluated after settings are applied
 
 function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
@@ -78,6 +83,45 @@ async function waitForServer(timeoutMs = 20000) {
   }
   throw new Error('لم تستجب خدمة الفرع المحلية خلال المهلة المحددة.');
 }
+const settingAttempts = { count: 0, until: 0 };
+function settingsSenderOk(event) { return settingsWin && event.sender.id === settingsWin.webContents.id && String(event.senderFrame.url).startsWith('file://'); }
+ipcMain.handle('settings:get', (event, pin) => {
+  if (!settingsSenderOk(event)) return { ok: false, error: 'UNTRUSTED_RENDERER' };
+  const fresh = settingsStore.load(app);
+  if (!fresh.adminPinHash) return { ok: true, needsPin: true };
+  if (settingAttempts.until > Date.now()) return { ok: false, error: 'محاولات كثيرة، انتظر دقيقة.' };
+  if (!pin) return { ok: false, needsPin: false };
+  if (!settingsStore.verifyPin(pin, fresh.adminPinHash)) { if (++settingAttempts.count >= 5) { settingAttempts.until = Date.now() + 60000; settingAttempts.count = 0; } return { ok: false, error: 'رمز المسؤول غير صحيح.' }; }
+  const { adminPinHash, deviceToken, backupKey, localToken, ...safe } = fresh;
+  return { ok: true, settings: { ...safe, hasDeviceToken: Boolean(deviceToken), hasBackupKey: Boolean(backupKey) } };
+});
+ipcMain.handle('settings:save', (event, payload) => {
+  if (!settingsSenderOk(event)) return { ok: false, error: 'UNTRUSTED_RENDERER' };
+  try {
+    const fresh = settingsStore.load(app);
+    if (fresh.adminPinHash && !settingsStore.verifyPin(String(payload?.pin || ''), fresh.adminPinHash)) return { ok: false, error: 'رمز المسؤول غير صحيح.' };
+    const next = settingsStore.validate(payload?.values || {}, fresh);
+    if (payload?.newPin) { if (String(payload.newPin).length < 6) throw new Error('رمز المسؤول يجب ألا يقل عن 6 خانات.'); next.adminPinHash = settingsStore.hashPin(String(payload.newPin)); }
+    fs.mkdirSync(next.dataDir, { recursive: true });
+    if (next.backupDir) fs.mkdirSync(next.backupDir, { recursive: true });
+    settingsStore.save(app, next); currentSettings = next;
+    return { ok: true };
+  } catch (error) { return { ok: false, error: error?.message || 'تعذر الحفظ.' }; }
+});
+ipcMain.handle('settings:pick-folder', async (event) => {
+  if (!settingsSenderOk(event)) return null;
+  const result = await dialog.showOpenDialog(settingsWin, { properties: ['openDirectory', 'createDirectory'] });
+  return result.canceled ? null : result.filePaths[0];
+});
+ipcMain.handle('settings:relaunch', (event) => { if (!settingsSenderOk(event)) return; app.relaunch(); quitting = true; app.exit(0); });
+function openSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.focus(); return; }
+  settingsWin = new BrowserWindow({ width: 900, height: 780, autoHideMenuBar: true, title: 'إعدادات برنامج الفرع',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload-settings.cjs') } });
+  settingsWin.loadFile(path.join(__dirname, 'ui', 'settings.html'));
+  settingsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  settingsWin.on('closed', () => { settingsWin = null; });
+}
 function showWindow() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 function createWindow() {
   win = new BrowserWindow({
@@ -114,6 +158,7 @@ app.whenReady().then(async () => {
     tray.setToolTip('BIGGEST · Branch POS');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'فتح نقطة البيع', click: showWindow },
+      { label: 'إعدادات البرنامج (للمسؤول)', click: openSettings },
       { type: 'separator' },
       { label: 'إغلاق البرنامج', click: () => { quitting = true; app.quit(); } },
     ]));

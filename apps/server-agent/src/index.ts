@@ -10,27 +10,42 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import cron from 'node-cron';
 import XLSX from 'xlsx';
 import { Pool } from 'pg';
+import { loadConfig } from './config.js';
+import { uiRouter } from './ui.js';
 
 dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
-const root = path.resolve(process.env.SERVER_DATA_DIR || './retail-server-data');
-const backupDir = path.resolve(process.env.SERVER_BACKUP_DIR || path.join(root, 'backups'));
+const cfg = loadConfig();
+if (cfg.pgDumpPath) process.env.PG_DUMP_PATH = cfg.pgDumpPath;
+const root = path.resolve(cfg.dataDir);
+const backupDir = path.resolve(cfg.backupDir || path.join(root, 'backups'));
 const archiveDir = path.join(root, 'archive');
 for (const directory of [root, backupDir, archiveDir]) fs.mkdirSync(directory, { recursive: true });
 
-const databaseUrl = process.env.LOCAL_DATABASE_URL;
+const databaseUrl = cfg.localDatabaseUrl;
 const pool = databaseUrl ? new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 }) : null;
-const port = Number(process.env.SERVER_AGENT_PORT || 4399);
-const backupSecret = process.env.BACKUP_ENCRYPTION_KEY || '';
-const serverToken = process.env.SERVER_API_TOKEN || '';
-const timezone = process.env.SERVER_TIMEZONE || 'Africa/Cairo';
+const port = cfg.port;
+const backupSecret = cfg.backupEncryptionKey;
+const serverToken = cfg.apiToken;
+const timezone = cfg.timezone;
 
-if (process.env.NODE_ENV === 'production') {
-  if (serverToken.length < 32) throw new Error('SERVER_API_TOKEN must contain at least 32 characters in production.');
-  if (backupSecret.length < 32) throw new Error('BACKUP_ENCRYPTION_KEY must contain at least 32 characters in production.');
-  if (!pool) throw new Error('LOCAL_DATABASE_URL is required in production.');
+// Missing secrets no longer stop the program: the management UI (http://127.0.0.1:PORT/) is where they are set.
+const setupIssues: string[] = [];
+if (serverToken.length < 32) setupIssues.push('رمز الـ API غير مضبوط أو أقصر من 32 حرفًا');
+if (backupSecret.length < 32) setupIssues.push('مفتاح تشفير النسخ غير مضبوط أو أقصر من 32 حرفًا');
+if (!pool) setupIssues.push('رابط قاعدة البيانات المحلية غير مضبوط');
+if (setupIssues.length) console.warn('[setup required] ' + setupIssues.join(' | ') + ' — افتح واجهة السيرفر لإكمال الإعداد.');
+
+const logBuffer: string[] = [];
+for (const level of ['log', 'warn', 'error'] as const) {
+  const original = console[level].bind(console);
+  console[level] = (...args: unknown[]) => {
+    logBuffer.push(`${new Date().toISOString()} ${level.toUpperCase()} ${args.map(a => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}`);
+    if (logBuffer.length > 300) logBuffer.shift();
+    original(...args);
+  };
 }
 
 function safeTokenEqual(provided: string | undefined, expected: string): boolean {
@@ -225,7 +240,7 @@ async function exportWeekly() {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
-app.get('/health', async (_req, res) => {
+async function healthSnapshot() {
   let databaseOk = false;
   if (pool) {
     try { await pool.query('select 1'); databaseOk = true; } catch { databaseOk = false; }
@@ -234,7 +249,7 @@ app.get('/health', async (_req, res) => {
   let backupTool: { available: boolean; executable?: string; error?: string };
   try { backupTool = { available: true, executable: resolvePgDumpExecutable() }; }
   catch (error) { backupTool = { available: false, error: error instanceof Error ? error.message : 'pg_dump غير متاح.' }; }
-  res.status(databaseOk || !pool ? 200 : 503).json({
+  return {
     ok: databaseOk || !pool,
     backupTool,
     hostname: os.hostname(),
@@ -246,10 +261,15 @@ app.get('/health', async (_req, res) => {
     databaseConfigured: !!pool,
     databaseOk,
     timezone,
-  });
+    setupIssues,
+  };
+}
+app.get('/health', async (_req, res) => {
+  const body = await healthSnapshot();
+  res.status(body.ok ? 200 : 503).json(body);
 });
 
-app.get('/admin/backups', requireServerToken, (_req, res) => {
+function listBackupFiles() {
   const files = fs.readdirSync(backupDir)
     .filter(file => file.startsWith('retail-') && file.endsWith('.dump.gz.enc'))
     .map(file => {
@@ -257,15 +277,27 @@ app.get('/admin/backups', requireServerToken, (_req, res) => {
       return { file, bytes: stat.size, modifiedAt: stat.mtime.toISOString() };
     })
     .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
-  res.json({ backups: files });
-});
+  return files;
+}
+app.get('/admin/backups', requireServerToken, (_req, res) => { res.json({ backups: listBackupFiles() }); });
+
+app.use(uiRouter({
+  config: cfg,
+  health: healthSnapshot,
+  listBackups: listBackupFiles,
+  runBackup: async label => { const result = await createEncryptedBackup(label); prune(label, label === 'weekly' ? cfg.keepWeekly : label === 'monthly' ? cfg.keepMonthly : cfg.keepDaily); return result; },
+  verifyBackup: file => verifyBackup(file),
+  testDatabase: async url => { const probe = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 5000 }); try { const { rows } = await probe.query('select current_database() as db, version() as v'); return `متصل بقاعدة ${rows[0].db}`; } finally { await probe.end().catch(() => undefined); } },
+  logs: () => logBuffer,
+  restart: () => { console.log('[restart requested from UI]'); process.exit(0); },
+}));
 
 app.post('/admin/backup', requireServerToken, async (req, res) => {
   const label = req.body?.label;
   if (label !== undefined && !['daily', 'weekly', 'monthly'].includes(label)) return res.status(400).json({ error: 'INVALID_BACKUP_LABEL' });
   try {
     const result = await createEncryptedBackup(label || 'daily');
-    prune(label || 'daily', label === 'weekly' ? 4 : label === 'monthly' ? 12 : 7);
+    prune(label || 'daily', label === 'weekly' ? cfg.keepWeekly : label === 'monthly' ? cfg.keepMonthly : cfg.keepDaily);
     res.json({ ok: true, ...result });
   } catch (error) {
     res.status(503).json({ error: error instanceof Error ? error.message : 'BACKUP_FAILED' });
@@ -282,20 +314,20 @@ app.post('/admin/export-weekly', requireServerToken, async (_req, res) => {
   catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : 'EXPORT_FAILED' }); }
 });
 
-cron.schedule('15 2 * * *', async () => {
-  try { const result = await createEncryptedBackup('daily'); prune('daily', 7); console.log('[daily backup]', result.file); }
+cron.schedule(cfg.dailyCron, async () => {
+  try { const result = await createEncryptedBackup('daily'); prune('daily', cfg.keepDaily); console.log('[daily backup]', result.file); }
   catch (error) { console.error('[daily backup failed]', error instanceof Error ? error.message : error); }
 }, { timezone });
-cron.schedule('10 3 * * 0', async () => {
+cron.schedule(cfg.weeklyCron, async () => {
   try {
     const result = await createEncryptedBackup('weekly');
-    prune('weekly', 4);
+    prune('weekly', cfg.keepWeekly);
     console.log('[weekly backup]', result.file);
     console.log('[weekly export]', await exportWeekly());
   } catch (error) { console.error('[weekly backup failed]', error instanceof Error ? error.message : error); }
 }, { timezone });
-cron.schedule('20 4 1 * *', async () => {
-  try { const result = await createEncryptedBackup('monthly'); prune('monthly', 12); console.log('[monthly backup]', result.file); }
+cron.schedule(cfg.monthlyCron, async () => {
+  try { const result = await createEncryptedBackup('monthly'); prune('monthly', cfg.keepMonthly); console.log('[monthly backup]', result.file); }
   catch (error) { console.error('[monthly backup failed]', error instanceof Error ? error.message : error); }
 }, { timezone });
 
