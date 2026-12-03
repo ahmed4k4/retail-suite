@@ -196,7 +196,7 @@ do $$ declare loc record; n int := 0; begin
     n := n + 1;
     perform public.post_stock_intake(loc.id, 'DEMO-IN-' || n,
       (select jsonb_agg(jsonb_build_object('variantId', v.id, 'quantity', (case when loc.kind = 'main_warehouse' then 8 + floor(random() * 25) else 1 + floor(random() * 9) end)::int))
-         from public.variants v join public.models m on m.id = v.model_id where m.company_id = ${q(C)} and random() < case when loc.kind = 'main_warehouse' then 0.95 else 0.8 end),
+         from public.variants v join public.models m on m.id = v.model_id where m.company_id = ${q(C)} and random() < case when loc.kind = 'main_warehouse' then 1.0 else 0.8 end),
       'رصيد افتتاحي تجريبي');
   end loop;
 end $$;
@@ -205,7 +205,10 @@ end $$;
 do $$ declare tid uuid; begin
   tid := public.create_stock_transfer(${q(id('d3', 1))}, ${q(id('d3', 5))}, 'DEMO-TR-1',
     (select jsonb_agg(jsonb_build_object('variantId', x.id, 'quantity', 3)) from (select v.id from public.variants v join public.models m on m.id = v.model_id
-      where m.company_id = ${q(C)} and m.featured order by v.sku limit 20) x));
+      where m.company_id = ${q(C)} and m.featured
+        and (select coalesce(sum(sm.quantity_delta), 0) from public.stock_movements sm where sm.variant_id = v.id and sm.location_id = ${q(id('d3', 1))}) >= 3
+      order by v.sku limit 20) x));
+  if tid is null then raise exception 'DEMO_SEED: no stocked featured variants for the demo transfer'; end if;
   perform public.approve_stock_transfer(tid);
   perform public.dispatch_stock_transfer(tid);
   perform public.receive_stock_transfer(tid, (select jsonb_agg(jsonb_build_object('variantId', variant_id, 'quantity', quantity_sent)) from public.transfer_lines where transfer_id = tid));

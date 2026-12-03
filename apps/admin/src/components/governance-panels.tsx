@@ -127,7 +127,7 @@ function Roles({ db, isSuper, notify }: { db: Db; isSuper: boolean; notify: (m: 
   const { err, busy, run } = useAction(notify);
   const load = useCallback(async () => { const r = await db.from('role_permissions').select('role,permission,allowed').limit(2000); setRows(r.data || []); }, [db]);
   useEffect(() => { void load(); }, [load]);
-  const perms = [...new Set(rows.map((r) => r.permission))].sort();
+  const perms: string[] = [...new Set<string>(rows.map((r) => String(r.permission)))].sort();
   const allowed = (role: string, perm: string) => rows.find((r) => r.role === role && r.permission === perm)?.allowed === true;
   return <Box title="مصفوفة الصلاحيات حسب الدور" sub={isSuper ? 'اضغط على الخلية لتفعيل أو إيقاف الصلاحية. التغيير يُسجل في سجل النشاط.' : 'عرض فقط — التعديل للسوبر أدمن.'}>
     <ErrorLine text={err} />
@@ -373,21 +373,21 @@ function InventoryPolicy({ db, profile, notify }: Props) {
   const { err, busy, run } = useAction(notify);
   useEffect(() => {
     void (async () => {
-      const [l, s] = await Promise.all([db.from('locations').select('id,name,kind').eq('company_id', profile.company_id).eq('active', true).order('name'), db.from('inventory_policies').select('*').eq('company_id', profile.company_id).maybeSingle()]);
+      const [l, s] = await Promise.all([db.from('locations').select('id,name,kind').eq('company_id', profile.company_id).eq('active', true).order('name'), db.from('inventory_policy').select('mode,included_locations,safety_stock,hide_unavailable,allow_preorder').eq('company_id', profile.company_id).maybeSingle()]);
       setLocs(l.data || []);
-      if (s.data) setP({ mode: String(s.data.mode ?? 1), included: s.data.included_locations || [], safety: String(s.data.safety_stock ?? 0), hide: s.data.hide_out_of_stock ?? true, preorder: s.data.allow_preorder ?? false });
+      if (s.data) setP({ mode: String(s.data.mode ?? 1), included: s.data.included_locations || [], safety: String(s.data.safety_stock ?? 0), hide: s.data.hide_unavailable ?? true, preorder: s.data.allow_preorder ?? false });
     })();
   }, [db, profile.company_id]);
-  const toggle = (id: string) => setP({ ...p, included: p.included.includes(id) ? p.included.filter((x) => x !== id) : [...p.included, id] });
+  const toggle = (id: string) => setP({ ...p, included: p.mode === '4' ? [id] : p.included.includes(id) ? p.included.filter((x) => x !== id) : [...p.included, id] });
   return <Box title="سياسة المخزون المعروض في المتجر" sub="اختر المواقع التي يُحسب منها الرصيد المتاح للمتجر، وحد الأمان، وسلوك نفاد المقاس. التغيير يتبع مستوى الحوكمة.">
     <ErrorLine text={err} />
     <div className="form-grid" style={{ display: 'grid', gap: 12 }}>
-      <label className="form-field"><span>وضع الحساب</span><select value={p.mode} onChange={(e) => setP({ ...p, mode: e.target.value })}><option value="1">مخزن الموقع الإلكتروني فقط</option><option value="2">مواقع محددة</option><option value="3">كل المواقع</option></select></label>
-      {p.mode === '2' && <fieldset><legend>المواقع المشمولة</legend>{locs.map((l) => <label key={l.id} style={{ display: 'block' }}><input type="checkbox" checked={p.included.includes(l.id)} onChange={() => toggle(l.id)} /> {l.name}</label>)}</fieldset>}
+      <label className="form-field"><span>وضع الحساب</span><select value={p.mode} onChange={(e) => setP({ ...p, mode: e.target.value })}><option value="1">المخزن الرئيسي فقط</option><option value="2">مواقع محددة</option><option value="3">كل المواقع</option><option value="4">موقع واحد مخصص للمتجر</option></select></label>
+      {(p.mode === '2' || p.mode === '4') && <fieldset><legend>المواقع المشمولة</legend>{locs.map((l) => <label key={l.id} style={{ display: 'block' }}><input type="checkbox" checked={p.included.includes(l.id)} onChange={() => toggle(l.id)} /> {l.name}</label>)}</fieldset>}
       <label className="form-field"><span>مخزون الأمان (قطع تُخصم من المعروض)</span><input type="number" min={0} max={100} value={p.safety} onChange={(e) => setP({ ...p, safety: e.target.value })} /></label>
       <label className="form-field"><span><input type="checkbox" checked={p.hide} onChange={(e) => setP({ ...p, hide: e.target.checked })} /> إخفاء المقاسات النافدة</span></label>
       <label className="form-field"><span><input type="checkbox" checked={p.preorder} onChange={(e) => setP({ ...p, preorder: e.target.checked })} /> السماح بالطلب المسبق</span></label>
-      <button className="primary-action" disabled={busy} onClick={() => run(() => db.rpc('set_inventory_policy', { p_mode: Number(p.mode), p_included: p.mode === '2' ? p.included : [], p_safety: Number(p.safety), p_hide: p.hide, p_preorder: p.preorder }), 'تم حفظ سياسة المخزون')}>حفظ السياسة</button>
+      <button className="primary-action" disabled={busy} onClick={() => run(() => db.rpc('set_inventory_policy', { p_mode: Number(p.mode), p_included: p.mode === '2' || p.mode === '4' ? p.included : [], p_safety: Number(p.safety), p_hide: p.hide, p_preorder: p.preorder }), 'تم حفظ سياسة المخزون')}>حفظ السياسة</button>
     </div>
   </Box>;
 }

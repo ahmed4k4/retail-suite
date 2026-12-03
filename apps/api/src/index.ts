@@ -12,6 +12,8 @@ type Env = {
   STORE_ORIGIN?: string;
   DEVICE_TOKEN_SECRET?: string;
   STORE_COMPANY_ID?: string;
+  /** 'demo' makes the store read the demo company (is_demo=true) when STORE_COMPANY_ID is not set. */
+  STORE_DATA_MODE?: string;
   STORE_LOCATION_ID?: string;
   STORE_WHATSAPP_NUMBER?: string;
   R2_PUBLIC_URL?: string;
@@ -26,6 +28,26 @@ const dbFor = (env: Env) => {
   if (!env.SUPABASE_URL || !secret) throw new Error('SUPABASE_SERVER_SECRET_MISSING');
   return createClient(env.SUPABASE_URL, secret, { auth: { persistSession: false, autoRefreshToken: false } });
 };
+
+// The store company is STORE_COMPANY_ID, or (when unset) the single company matching STORE_DATA_MODE (demo | production).
+const storeCompanyCache = new Map<string, string>();
+async function resolveStoreCompany(env: Env): Promise<{ id: string } | { error: string; message: string }> {
+  if (env.STORE_COMPANY_ID) return { id: env.STORE_COMPANY_ID };
+  const wantDemo = (env.STORE_DATA_MODE || '').toLowerCase() === 'demo';
+  const key = `${env.SUPABASE_URL}|${wantDemo}`;
+  const cached = storeCompanyCache.get(key);
+  if (cached) return { id: cached };
+  try {
+    const { data, error } = await dbFor(env).from('companies').select('id').eq('is_demo', wantDemo).limit(2);
+    if (error) { console.error('[store] company lookup failed', error.message); return { error: 'STORE_COMPANY_LOOKUP_FAILED', message: 'تعذر قراءة جدول الشركات: ' + error.message }; }
+    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة ${wantDemo ? 'تجريبية' : 'إنتاجية'}).` };
+    storeCompanyCache.set(key, data[0].id);
+    return { id: data[0].id };
+  } catch (e) {
+    console.error('[store] company lookup threw', e instanceof Error ? e.message : e);
+    return { error: 'SUPABASE_NOT_CONFIGURED', message: 'تحقق من SUPABASE_URL والمفتاح السري في .dev.vars.' };
+  }
+}
 // storage_key may be an R2 object key, an https URL (linked external image) or a store-relative /demo-media/ path (demo data only).
 function resolveImageUrl(base: string, key: string) {
   if (/^https:\/\/[^\s]+$/.test(key)) return key;
@@ -498,15 +520,43 @@ app.post('/v1/admin/staff/create', async c => {
   return c.json({ ok: true, userId, email: parsed.data.email.toLowerCase(), role: parsed.data.role, emailSent: false }, 201);
 });
 
+// Public diagnostics: says what is misconfigured without leaking secrets. Use it when the store shows 503.
+app.get('/v1/health', async c => {
+  const checks: Record<string, { ok: boolean; detail?: string }> = {};
+  checks.supabase_env = { ok: Boolean(c.env.SUPABASE_URL && (c.env.SUPABASE_SECRET_KEY || c.env.SUPABASE_SERVICE_ROLE_KEY)), detail: 'SUPABASE_URL + SUPABASE_SECRET_KEY' };
+  if (checks.supabase_env.ok) {
+    const company = await resolveStoreCompany(c.env);
+    checks.store_company = 'error' in company ? { ok: false, detail: company.message } : { ok: true, detail: company.id };
+    if ('id' in company) {
+      const db = dbFor(c.env);
+      const [policy, settings, models, locs] = await Promise.all([
+        db.from('inventory_policy').select('mode').eq('company_id', company.id).maybeSingle(),
+        db.from('storefront_settings').select('setting_key', { count: 'exact', head: true }).eq('company_id', company.id).eq('published', true),
+        db.from('models').select('id', { count: 'exact', head: true }).eq('company_id', company.id).eq('published', true).eq('active', true),
+        db.from('locations').select('id', { count: 'exact', head: true }).eq('company_id', company.id).eq('active', true),
+      ]);
+      checks.inventory_policy = policy.error ? { ok: false, detail: policy.error.message } : { ok: Boolean(policy.data), detail: policy.data ? `mode ${policy.data.mode}` : 'لا توجد سياسة مخزون' };
+      checks.storefront_settings = settings.error ? { ok: false, detail: settings.error.message + ' (طبّق migrations حتى 0024)' } : { ok: (settings.count ?? 0) > 0, detail: `${settings.count ?? 0} مجموعة منشورة` };
+      checks.published_models = models.error ? { ok: false, detail: models.error.message } : { ok: (models.count ?? 0) > 0, detail: `${models.count ?? 0} موديل منشور` };
+      checks.locations = locs.error ? { ok: false, detail: locs.error.message } : { ok: (locs.count ?? 0) > 0, detail: `${locs.count ?? 0} موقع مخزون` };
+    }
+  }
+  checks.media_storage = { ok: Boolean(c.env.PRODUCT_MEDIA && publicMediaBase(c.env.R2_PUBLIC_URL)), detail: 'اختياري محليًا؛ مطلوب لرفع الصور' };
+  const ok = ['supabase_env', 'store_company', 'inventory_policy', 'storefront_settings'].every(k => checks[k]?.ok);
+  return c.json({ ok, checks }, ok ? 200 : 503);
+});
+
 app.get('/v1/storefront/public', async c => {
-  if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'إعداد الشركة للمتجر غير مكتمل.'), 503);
+  const company = await resolveStoreCompany(c.env);
+  if ('error' in company) return c.json(jsonError(company.error, 503, company.message), 503);
+  const storeCompanyId = company.id;
   try {
     const db = dbFor(c.env);
     const [{ data: settings, error: settingsError }, { data: branches, error: branchesError }] = await Promise.all([
-      db.from('storefront_settings').select('setting_key,value,version,updated_at').eq('company_id', c.env.STORE_COMPANY_ID).eq('published', true),
-      db.from('branches').select('id,code,name').eq('company_id', c.env.STORE_COMPANY_ID).eq('active', true).order('name'),
+      db.from('storefront_settings').select('setting_key,value,version,updated_at').eq('company_id', storeCompanyId).eq('published', true),
+      db.from('branches').select('id,code,name').eq('company_id', storeCompanyId).eq('active', true).order('name'),
     ]);
-    if (settingsError || branchesError) return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر من قاعدة البيانات.'), 503);
+    if (settingsError || branchesError) { console.error('[store] storefront config failed', settingsError?.message, branchesError?.message); return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر: ' + (settingsError?.message || branchesError?.message) + ' — تأكد من تطبيق كل migrations حتى 0024.'), 503); }
     const config: Record<string, any> = {};
     for (const item of settings || []) config[item.setting_key] = item.value;
     const branchDetails = Array.isArray(config.branches?.items) ? config.branches.items : [];
@@ -517,18 +567,22 @@ app.get('/v1/storefront/public', async c => {
       return [{ ...branch, address: String(details.address || ''), phone: String(details.phone || ''), whatsapp_number: String(details.whatsappNumber || ''), maps_url: String(details.mapsUrl || ''), opening_hours: details.openingHours || {} }];
     });
     return c.json({ ok: true, config, branches: publicBranches, version: Math.max(0, ...(settings || []).map((x: any) => Number(x.version || 0))), updatedAt: new Date().toISOString() });
-  } catch {
-    return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل بيانات البراند حاليًا.'), 503);
+  } catch (e) {
+    console.error('[store] storefront config threw', e instanceof Error ? e.message : e);
+    return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر الاتصال بقاعدة البيانات. راجع SUPABASE_URL والمفتاح السري.'), 503);
   }
 });
 
 app.get('/v1/store/catalog', async c => {
-  if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'لم يتم تحديد الشركة للمتجر.'), 503);
-  const db = dbFor(c.env);
-  const companyId = c.env.STORE_COMPANY_ID;
+  const company = await resolveStoreCompany(c.env);
+  if ('error' in company) return c.json(jsonError(company.error, 503, company.message), 503);
+  let db: ReturnType<typeof dbFor>;
+  try { db = dbFor(c.env); } catch { return c.json(jsonError('SUPABASE_NOT_CONFIGURED', 503, 'SUPABASE_URL أو المفتاح السري غير مضبوط في .dev.vars.'), 503); }
+  const companyId = company.id;
   const { data: policy, error: policyError } = await db.from('inventory_policy')
     .select('mode,included_locations,safety_stock,hide_unavailable,allow_preorder')
     .eq('company_id', companyId).maybeSingle();
+  if (policyError) console.error('[store] inventory_policy failed', policyError.message);
   if (policyError || !policy) return c.json(jsonError('INVENTORY_POLICY_NOT_CONFIGURED', 503, 'سياسة مخزون المتجر غير مهيأة. راجع إعدادات المخزون قبل نشر الكتالوج.'), 503);
   let locationIds: string[] = [];
   if (policy.mode === 1 || policy.mode === 3 || policy.mode === 2 || policy.mode === 4) {
@@ -604,7 +658,8 @@ app.post('/v1/store/orders', async c => {
   if (!hitRateLimit(`store:${ip}`, 5, 60_000)) return c.json(jsonError('RATE_LIMITED', 429, 'محاولات كثيرة. برجاء الانتظار قليلًا.'), 429);
   const idempotencyKey = c.req.header('Idempotency-Key');
   if (!idempotencyKey || !/^[0-9a-f-]{36}$/i.test(idempotencyKey)) return c.json(jsonError('IDEMPOTENCY_KEY_REQUIRED', 400), 400);
-  if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'إعداد الشركة للمتجر غير مكتمل.'), 503);
+  const orderCompany = await resolveStoreCompany(c.env);
+  if ('error' in orderCompany) return c.json(jsonError(orderCompany.error, 503, orderCompany.message), 503);
   const schema = z.object({
     customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().min(8).max(30), address: z.string().trim().min(5).max(500), governorate: z.string().max(80).optional().default('') }),
     items: z.array(z.object({ variantId: z.string().uuid(), quantity: z.number().int().positive().max(10) })).min(1).max(Number(c.env.STORE_MAX_ORDER_ITEMS || 15)),
@@ -618,7 +673,7 @@ app.post('/v1/store/orders', async c => {
   const db = dbFor(c.env);
   const items = parsed.data.items.map(item => ({ variantId: item.variantId, quantity: item.quantity }));
   const { data, error } = await db.rpc('create_store_order', {
-    p_company: c.env.STORE_COMPANY_ID,
+    p_company: orderCompany.id,
     p_location: c.env.STORE_LOCATION_ID || null,
     p_customer_name: parsed.data.customer.name,
     p_phone_normalized: phone,
@@ -650,7 +705,8 @@ app.post('/v1/store/orders', async c => {
 app.post('/v1/store/order-status', async c => {
   const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   if (!hitRateLimit(`order-track:${ip}`, 8, 60_000)) return c.json(jsonError('RATE_LIMITED', 429, 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.'), 429);
-  if (!c.env.STORE_COMPANY_ID) return c.json(jsonError('STORE_NOT_CONFIGURED', 503, 'خدمة متابعة الطلب غير مهيأة.'), 503);
+  const trackCompany = await resolveStoreCompany(c.env);
+  if ('error' in trackCompany) return c.json(jsonError(trackCompany.error, 503, trackCompany.message), 503);
   const schema = z.object({ orderNo: z.string().trim().min(6).max(40), phone: z.string().trim().min(8).max(30) }).strict();
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json(jsonError('INVALID_TRACKING_REQUEST', 400, 'أدخل رقم الطلب ورقم الموبايل بشكل صحيح.'), 400);
@@ -659,7 +715,7 @@ app.post('/v1/store/order-status', async c => {
   const db = dbFor(c.env);
   const { data, error } = await db.from('online_orders')
     .select('id,order_no,status,total_minor,created_at,reserved_until,customers!inner(phone_normalized)')
-    .eq('company_id', c.env.STORE_COMPANY_ID)
+    .eq('company_id', trackCompany.id)
     .eq('order_no', parsed.data.orderNo.trim().toUpperCase())
     .eq('customers.phone_normalized', phone)
     .maybeSingle();
