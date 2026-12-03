@@ -70,12 +70,13 @@ const titleMap:Record<ModuleKey,{title:string;description:string;code:string}>={
 };
 const fmt=(minor:number)=>new Intl.NumberFormat('ar-EG',{style:'currency',currency:'EGP',maximumFractionDigits:0}).format((minor||0)/100);
 const date=(value:string)=>value?new Intl.DateTimeFormat('ar-EG',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value)):'—';
-const friendlySupabaseAuthError=(message:string)=>{
+const friendlySupabaseAuthError=(message:string,status?:number)=>{
   const value=message.toLowerCase();
   if(value.includes('invalid api key')||value.includes('no api key')||value.includes('apikey')) return 'مفتاح Supabase غير صحيح. تأكد أن Project URL ومفتاح Publishable من نفس المشروع، وانسخ المفتاح كاملًا دون مسافات.';
   if(value.includes('failed to fetch')||value.includes('network request failed')||value.includes('fetch failed')) return 'تعذر الاتصال بـ Supabase. افحص الإنترنت وDNS، ثم افتح رابط المشروع من المتصفح للتأكد أنه متاح.';
   if(value.includes('redirect')&&(value.includes('not allowed')||value.includes('invalid'))) return 'رابط العودة غير مسموح. أضف رابط http://localhost:3000/auth/callback داخل Authentication → URL Configuration → Redirect URLs.';
   if(value.includes('database error saving new user')||value.includes('database error creating new user')) return 'Supabase Auth فشل في حفظ المستخدم داخل قاعدة البيانات. راجع Authentication → Logs وتأكد من عدم وجود Trigger قديم يفشل عند إنشاء مستخدم.';
+  if(status===500||value.includes('database error querying schema')||value.includes('unexpected_failure')) return 'خطأ داخلي 500 من Supabase Auth أثناء قراءة بيانات المستخدم. السبب المعتاد: حساب أُنشئ بـ SQL وفيه أعمدة token فارغة (NULL). نفّذ ملف supabase/fix-auth-login.sql في SQL Editor ثم أعد المحاولة، وراجع Logs → Auth لمعرفة السبب الدقيق.';
   if(value.includes('email not confirmed')) return 'يجب تأكيد البريد الإلكتروني من الرسالة المرسلة إليك أولًا.';
   return message;
 };
@@ -164,7 +165,7 @@ export default function Dashboard(){
 
   async function signIn(e:FormEvent){
     e.preventDefault();if(!db)return;setLoginBusy(true);setLoginError('');
-    try{const {error}=await db.auth.signInWithPassword({email:login.email.trim(),password:login.password});if(error){const message=error.message||'';setLoginError(message.toLowerCase().includes('invalid login')?'البريد الإلكتروني أو كلمة المرور غير صحيحة.':`تعذر تسجيل الدخول: ${friendlySupabaseAuthError(message)}`);}}
+    try{const {error}=await db.auth.signInWithPassword({email:login.email.trim(),password:login.password});if(error){const message=error.message||'';setLoginError(message.toLowerCase().includes('invalid login')?'البريد الإلكتروني أو كلمة المرور غير صحيحة.':`تعذر تسجيل الدخول: ${friendlySupabaseAuthError(message,(error as any).status)}`);}}
     catch(error){setLoginError(error instanceof Error?error.message:'تعذر الاتصال بخدمة Supabase. راجع الرابط ومفتاح النشر واتصال الإنترنت.');}
     finally{setLoginBusy(false);}
   }

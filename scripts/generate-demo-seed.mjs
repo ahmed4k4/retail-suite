@@ -3,7 +3,7 @@
 // Everything is ORIGINAL, synthetic data: invented product names, invented phone numbers, drawn placeholder pictures.
 // The sample data is loaded into the SAME company the migrations create (BIGGEST) and is treated exactly like real data:
 // no flags, no special code paths. For a clean production start, simply do not run this file.
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -146,15 +146,29 @@ insert into demo_staff values
   (9, 'demo.cashier.cairo2@biggest.test', 'كاشير القاهرة 2', 'cashier', ${q(id('d2', 1))}),
   (10, 'demo.cashier.alex1@biggest.test', 'كاشير الإسكندرية 1', 'cashier', ${q(id('d2', 2))}),
   (11, 'demo.cashier.alex2@biggest.test', 'كاشير الإسكندرية 2', 'cashier', ${q(id('d2', 2))}),
-  (12, 'demo.cashier.tanta1@biggest.test', 'كاشير طنطا 1', 'cashier', ${q(id('d2', 3))});
+  (12, 'demo.cashier.tanta1@biggest.test', 'كاشير طنطا 1', 'cashier', ${q(id('d2', 3))}),
+  (13, 'demo.stock.alex@biggest.test', 'أمين مخزن الإسكندرية', 'stock_keeper', ${q(id('d2', 2))}),
+  (14, 'demo.stock.tanta@biggest.test', 'أمين مخزن طنطا', 'stock_keeper', ${q(id('d2', 3))}),
+  (15, 'demo.cashier.cairo3@biggest.test', 'كاشير القاهرة 3', 'cashier', ${q(id('d2', 1))}),
+  (16, 'demo.cashier.alex3@biggest.test', 'كاشير الإسكندرية 3', 'cashier', ${q(id('d2', 2))}),
+  (17, 'demo.cashier.tanta2@biggest.test', 'كاشير طنطا 2', 'cashier', ${q(id('d2', 3))}),
+  (18, 'demo.accountant2@biggest.test', 'محاسب 2 (تجريبي)', 'accountant', null);
 insert into auth.users(id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
                        confirmation_token, recovery_token, email_change_token_new, email_change, email_change_token_current, phone_change, phone_change_token, reauthentication_token)
   select ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', email,
          crypt('Demo#2026-biggest', gen_salt('bf')), now(), '{"provider":"email","providers":["email"]}'::jsonb, jsonb_build_object('full_name', name), now(), now(), '', '', '', '', '', '', '', ''
-  from demo_staff on conflict (id) do nothing;
-insert into auth.identities(id, user_id, identity_data, provider, provider_id, created_at)
+  from demo_staff
+  on conflict (id) do update set
+    encrypted_password = excluded.encrypted_password, email = excluded.email, aud = 'authenticated', role = 'authenticated',
+    email_confirmed_at = coalesce(auth.users.email_confirmed_at, now()),
+    raw_app_meta_data = excluded.raw_app_meta_data, raw_user_meta_data = excluded.raw_user_meta_data, updated_at = now(),
+    confirmation_token = coalesce(auth.users.confirmation_token, ''), recovery_token = coalesce(auth.users.recovery_token, ''),
+    email_change_token_new = coalesce(auth.users.email_change_token_new, ''), email_change = coalesce(auth.users.email_change, ''),
+    email_change_token_current = coalesce(auth.users.email_change_token_current, ''), phone_change = coalesce(auth.users.phone_change, ''),
+    phone_change_token = coalesce(auth.users.phone_change_token, ''), reauthentication_token = coalesce(auth.users.reauthentication_token, '');
+insert into auth.identities(id, user_id, identity_data, provider, provider_id, last_sign_in_at, created_at, updated_at)
   select gen_random_uuid(), ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
-         jsonb_build_object('sub', ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0')), 'email', email), 'email', ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0')), now()
+         jsonb_build_object('sub', ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0')), 'email', email, 'email_verified', true, 'phone_verified', false), 'email', ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0')), now(), now(), now()
   from demo_staff
   where not exists (select 1 from auth.identities i where i.user_id = ('d1000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid);
 insert into public.profiles(id, company_id, branch_id, full_name, role, active)
@@ -218,14 +232,14 @@ insert into public.customers(company_id, phone_normalized, name, phone_last4, ad
   select ${q(C)}, '0100000' || lpad(g::text, 4, '0'), (array['محمد','أحمد','محمود','مصطفى','عمر','يوسف','كريم','حسن','إبراهيم','خالد'])[1 + g % 10] || ' ' ||
          (array['السيد','عبد الله','فتحي','النجار','الشريف','منصور'])[1 + g % 6] || ' (تجريبي)',
          lpad(g::text, 4, '0'), 'عنوان تجريبي رقم ' || g, (array['القاهرة','الجيزة','الإسكندرية','الغربية','الدقهلية'])[1 + g % 5], 'demo', g % 3 = 0
-  from generate_series(1, 40) g on conflict do nothing;
+  from generate_series(1, 150) g on conflict do nothing;
 
 -- Sales over the last 30 days for every branch (stock is consumed so balances stay truthful).
-do $$ declare b record; d int; k int; v record; inv int := 0; sid uuid; total bigint; cashier uuid; cust uuid; sale_time timestamptz; n_lines int; l int; picked jsonb;
+do $$ declare b record; d int; k int; v record; inv int := 0; sid uuid; total bigint; cashier uuid; cust uuid; sale_time timestamptz; n_lines int; l int; picked jsonb; disc bigint;
 begin
   for b in select br.id, br.code, loc.id as loc_id from public.branches br join public.locations loc on loc.branch_id = br.id and loc.kind = 'branch' where br.company_id = ${q(C)} loop
-    for d in 0..29 loop
-      for k in 1..(2 + floor(random() * 5))::int loop
+    for d in 0..59 loop
+      for k in 1..(3 + floor(random() * 6))::int loop
         select id into cust from public.customers where company_id = ${q(C)} and random() < 0.4 order by random() limit 1;
         sale_time := (date_trunc('day', now() at time zone 'Africa/Cairo') - make_interval(days => d) + make_interval(hours => 11 + floor(random() * 10)::int, mins => floor(random() * 60)::int)) at time zone 'Africa/Cairo';
         continue when sale_time > now();
@@ -241,13 +255,20 @@ begin
             values (${q(C)}, b.loc_id, v.variant_id, 'sale', -1, 'sale', 'DEMO-POS-' || b.code, sale_time);
         end loop;
         continue when total = 0;
+        disc := case when random() < 0.2 then (round(total * 0.1 / 100) * 100)::bigint else 0 end;
         inv := inv + 1; sid := gen_random_uuid();
         insert into public.sales(id, company_id, branch_id, device_id, invoice_no, customer_id, subtotal_minor, discount_minor, tax_minor, total_minor, paid_minor, training, status, occurred_at)
-          values (sid, ${q(C)}, b.id, 'DEMO-POS-' || b.code, 'DEMO-' || b.code || '-' || lpad(inv::text, 5, '0'), cust, total, 0, 0, total, total, false, 'posted', sale_time);
+          values (sid, ${q(C)}, b.id, 'DEMO-POS-' || b.code, 'DEMO-' || b.code || '-' || lpad(inv::text, 5, '0'), cust, total, disc, 0, total - disc, total - disc, false, 'posted', sale_time);
         insert into public.sale_lines(sale_id, variant_id, quantity, unit_price_minor)
           select sid, (x->>'v')::uuid, 1, (x->>'p')::bigint from jsonb_array_elements(picked) x;
         update public.stock_movements set reference_id = sid where reference_id is null and device_id = 'DEMO-POS-' || b.code and created_at = sale_time and kind = 'sale';
-        insert into public.sale_payments(sale_id, method, amount_minor) values (sid, case when random() < 0.6 then 'cash' else 'card' end, total);
+        if random() < 0.15 and total - disc > 20000 then
+          insert into public.sale_payments(sale_id, method, amount_minor, reference) values (sid, 'cash', (total - disc) / 2, 'CASH-' || lpad(inv::text, 8, '0')), (sid, 'card', (total - disc) - (total - disc) / 2, 'POS-' || lpad(inv::text, 8, '0'));
+        elsif random() < 0.6 then
+          insert into public.sale_payments(sale_id, method, amount_minor, reference) values (sid, 'cash', total - disc, 'CASH-' || lpad(inv::text, 8, '0'));
+        else
+          insert into public.sale_payments(sale_id, method, amount_minor, reference) values (sid, 'card', total - disc, 'POS-' || lpad(inv::text, 8, '0'));
+        end if;
       end loop;
     end loop;
   end loop;
@@ -279,7 +300,7 @@ do $$ declare s_morning uuid; s_evening uuid; e record; d int; t_in time; t_out 
     perform public.set_employee_schedule(e.id, (select jsonb_agg(jsonb_build_object('weekday', w, 'schedule_id', case when w = 5 then null else (case when e.rn % 2 = 0 then s_evening else s_morning end) end, 'off_day', w = 5)) from generate_series(0, 6) w));
   end loop;
   for e in select id, branch_id, (row_number() over (order by id))::int as rn from public.profiles where company_id = ${q(C)} and role in ('cashier','branch_manager','stock_keeper') loop
-    for d in 1..30 loop
+    for d in 1..60 loop
       day_ts := ((now() at time zone 'Africa/Cairo')::date - d);
       wd := extract(dow from day_ts)::int;
       continue when wd = 5;
@@ -311,6 +332,9 @@ insert into public.storefront_settings(company_id, setting_key, value, published
  (${q(C)}, 'branches', '{"showBranches":true,"intro":"فروع تجريبية","items":[{"code":"DCAI","visible":true,"address":"عنوان تجريبي - القاهرة","phone":"01000000002"},{"code":"DALX","visible":true,"address":"عنوان تجريبي - الإسكندرية","phone":"01000000003"},{"code":"DTNT","visible":true,"address":"عنوان تجريبي - طنطا","phone":"01000000004"}]}', true, 1)
  on conflict (company_id, setting_key) do nothing;
 
+`);
+w(readFileSync(path.join(root, 'scripts/demo-complete.sql'), 'utf8'));
+w(`
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
 `);
 

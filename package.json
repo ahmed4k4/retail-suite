@@ -1,6 +1,6 @@
 {
   "name": "retail-operations-suite",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "private": true,
   "packageManager": "pnpm@10.20.0",
   "scripts": {
@@ -20,6 +20,7 @@
     "brand:sync": "node scripts/sync-brand-assets.mjs",
     "test:db": "node scripts/test-db.mjs",
     "seed:demo:generate": "node scripts/generate-demo-seed.mjs",
+    "seed:demo:users": "node scripts/create-demo-users.mjs",
     "db:bundle": "node scripts/build-sql-bundle.mjs"
   },
   "devDependencies": {

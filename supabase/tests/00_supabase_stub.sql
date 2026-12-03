@@ -31,6 +31,9 @@ create table if not exists auth.identities (
   provider_id text not null,
   created_at timestamptz default now()
 );
+alter table auth.identities
+  add column if not exists last_sign_in_at timestamptz,
+  add column if not exists updated_at timestamptz default now();
 alter table auth.users
   add column if not exists instance_id uuid,
   add column if not exists aud text,

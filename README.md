@@ -78,6 +78,8 @@ pnpm db:push
 
 ### البيانات التجريبية (اختيارية)
 
+> **ترتيب البيانات التجريبية الكاملة (v2.8.1):** 1) migrations  2) `supabase/fix-auth-login.sql` (اختياري لكنه آمن)  3) `supabase/seed/demo.sql` — يملأ كل الوحدات (مبيعات 60 يومًا، مرتجعات، طلبات، تحويلات بكل الحالات، ورديات، مصروفات، حصص، حضور، تصاريح، إعدادات، أجهزة، فواتير، محتوى المتجر كاملًا). كل خطوة تكميلية تطبع `NOTICE: DEMO_COMPLETE step … skipped` لو فشلت بدل إيقاف الملف كله.
+
 بعد الـ migrations: الصق `supabase/seed/demo.sql` في SQL Editor ثم Run. يحمّل 20+ موديل بصور وألوان ومقاسات، 3 فروع، موظفين، مخزون، فواتير، طلبات، وحضور.
 
 **مهم:** هذه البيانات تُحمَّل في شركة **BIGGEST نفسها** وتُعامَل كبيانات حقيقية تمامًا — لا علامة ولا مسار خاص. لذلك:
@@ -224,7 +226,7 @@ pnpm verify:release
 |---|---|
 | المتجر 503 / `/v1/store/catalog` | افتح `http://127.0.0.1:8787/v1/health` وانظر البند الفاشل. |
 | `permission denied for table …` في الـ API | (1) المفتاح في `SUPABASE_SECRET_KEY` ليس السري (انظر `supabase_key_type` في `/v1/health`)، أو (2) أُعيد إنشاء schema public فضاعت الصلاحيات: طبّق `supabase/migrations/0026_service_role_grants_and_auth_repair.sql`. |
-| تسجيل الدخول للوحة يعطي 500 من `auth/v1/token` | مستخدمون أُنشئوا بـ SQL بأعمدة token فارغة (NULL). نفس الملف `0026` يصلحها، أو أعد التحميل بعد `reset-project.sql`. |
+| تسجيل الدخول للوحة يعطي 500 من `auth/v1/token` | شغّل `supabase/fix-auth-login.sql` في SQL Editor (يصلح أعمدة token الفارغة والهويات المفقودة ويعيد كلمة مرور الديمو). لو استمر: `pnpm seed:demo:users` (ينشئ الحسابات عبر Admin API)، ثم راجع Dashboard → Logs → Auth. |
 | `INSUFFICIENT_STOCK` أثناء `demo.sql` | كان بسبب رصيد المخزن؛ أُصلح في هذا الإصدار. أعد توليد الملف `pnpm seed:demo:generate` واستخدم الجديد. |
 | `column ... is ambiguous` في الطلبات | أُصلح في Migration 0024. |
 | لوحة الإدارة تظهر CORS | تأكد أن `ADMIN_ORIGIN` في الـ API = رابط اللوحة بالضبط (بلا `/` أخيرة). |
