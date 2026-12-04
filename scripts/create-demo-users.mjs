@@ -30,5 +30,5 @@ for (const s of staff) {
   if (res.ok) console.log(`✓ ${s.email}`);
   else { failed++; console.error(`✗ ${s.email}  [${res.status}] ${text.slice(0, 200)}`); }
 }
-if (failed) { console.error(`\n${failed} حساب فشل. لو الخطأ 500: نفّذ supabase/fix-auth-login.sql أولًا (يصلح صفوف auth.users المكسورة) ثم أعد التشغيل.`); process.exit(1); }
+if (failed) { console.error(`\n${failed} حساب فشل. لو الخطأ 500: نفّذ supabase/seed/demo-auth-repair.sql أولًا (يصلح صفوف auth.users المكسورة) ثم أعد التشغيل.`); process.exit(1); }
 console.log(`\n✓ ${staff.length} حسابًا جاهزًا. كلمة المرور: ${password}. الآن نفّذ supabase/seed/demo.sql في SQL Editor.`);

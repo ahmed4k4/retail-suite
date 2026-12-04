@@ -14,24 +14,24 @@ const money = (minor: unknown) => new Intl.NumberFormat('ar-EG', { style: 'curre
 const date = (value: unknown) => value ? new Date(String(value)).toLocaleString('ar-EG') : '—';
 const text = (value: unknown, fallback = '—') => value == null || value === '' ? fallback : String(value);
 
-function Panel({ title, sub, tools, children }: { title: string; sub?: string; tools?: ReactNode; children: ReactNode }) {
+export function Panel({ title, sub, tools, children }: { title: string; sub?: string; tools?: ReactNode; children: ReactNode }) {
   return <section className="data-panel"><div className="panel-heading"><div><b>{title}</b>{sub && <small>{sub}</small>}</div>{tools}</div>{children}</section>;
 }
-function Table({ headers, rows, empty = 'لا توجد بيانات مسجلة حتى الآن' }: { headers: string[]; rows: ReactNode[][]; empty?: string }) {
+export function Table({ headers, rows, empty = 'لا توجد بيانات مسجلة حتى الآن' }: { headers: string[]; rows: ReactNode[][]; empty?: string }) {
   return <div className="table-scroll"><table className="pro-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell ?? '—'}</td>)}</tr>) : <tr><td colSpan={headers.length}><div className="empty-row"><Boxes size={21}/><b>{empty}</b><small>ستظهر البيانات هنا بعد تسجيل أول عملية.</small></div></td></tr>}</tbody></table></div>;
 }
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="form-field"><span>{label}</span>{children}</label>;
 }
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="form-modal" role="dialog" aria-modal="true" aria-label={title}><button type="button" className="modal-close" onClick={onClose} aria-label="إغلاق"><X size={18}/></button><span className="eyebrow">RECORD MANAGEMENT</span><h2>{title}</h2>{children}</div></div>;
 }
-function Status({ value }: { value: unknown }) {
+export function Status({ value }: { value: unknown }) {
   const status = text(value, 'غير محدد');
   const positive = ['posted', 'received', 'delivered', 'active', 'approved', 'closed', 'completed'].includes(status.toLowerCase());
   return <span className={`state ${positive ? 'green' : 'grey'}`}>{status}</span>;
 }
-function SelectOptions({ options, value, onChange, placeholder }: { options: { id: string; label: string }[]; value: string; onChange: (value: string) => void; placeholder: string }) {
+export function SelectOptions({ options, value, onChange, placeholder }: { options: { id: string; label: string }[]; value: string; onChange: (value: string) => void; placeholder: string }) {
   return <select value={value} onChange={(event) => onChange(event.target.value)}><option value="">{placeholder}</option>{options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select>;
 }
 
@@ -70,12 +70,6 @@ export function Stock({ rows, locations, variants, form, setForm, showCreate, on
 }
 
 export type CustomerForm = { name: string; phone: string; governorate: string };
-export function Customers({ rows, busy, showCreate, form, setForm, onClose, onSave }: { rows: any[]; busy: boolean; showCreate: boolean; form: CustomerForm; setForm: Setter<CustomerForm>; onClose: () => void; onSave: () => void }) {
-  return <><Panel title="ملفات العملاء" sub="بيانات العملاء الموحدة مع رقم الهاتف المطبع لمنع التكرار" tools={<span className="soft-tag">{rows.length} عميل</span>}><Table headers={['الاسم','رقم الهاتف','آخر 4 أرقام','المحافظة','المصدر','تاريخ التسجيل']} rows={rows.map((row) => [row.name, text(row.phone_normalized), text(row.phone_last4), text(row.governorate), text(row.source), date(row.created_at)])}/></Panel>
-    {showCreate && <Modal title="إضافة عميل" onClose={onClose}><div className="form-grid"><Field label="اسم العميل"><input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}/></Field><Field label="رقم الهاتف"><input inputMode="tel" value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))}/></Field><Field label="المحافظة"><input value={form.governorate} onChange={(event) => setForm((current) => ({ ...current, governorate: event.target.value }))}/></Field></div><button type="button" className="primary-action" disabled={busy || form.name.trim().length < 2 || form.phone.trim().length < 8} onClick={onSave}>حفظ العميل <Users size={16}/></button></Modal>}
-  </>;
-}
-
 export type TransferForm = { from: string; to: string; documentNo: string; variant: string; quantity: string };
 export function Transfers({ rows, locations, variants, form, setForm, showCreate, onClose, onApprove, onSave, onDispatch, onReceive }: {
   rows: any[]; locations: LocationOption[]; variants: VariantOption[]; form: TransferForm; setForm: Setter<TransferForm>; showCreate: boolean; onClose: () => void; onApprove: (id: string) => void; onSave: () => void; onDispatch: (id: string) => void; onReceive: (row: any) => void;
@@ -90,19 +84,11 @@ export function Transfers({ rows, locations, variants, form, setForm, showCreate
   </>;
 }
 
-export function Sales({ rows, busy }: { rows: any[]; busy: boolean }) {
-  return <Panel title="فواتير المبيعات" sub="الفواتير المرحلة من نقاط البيع دون فواتير التدريب" tools={<span className="soft-tag">{rows.length} فاتورة محملة</span>}><Table headers={['رقم الفاتورة','الفرع','العميل','الأصناف','الإجمالي','المدفوع','الحالة','التاريخ']} rows={rows.map((row) => [<b className="code-text">{text(row.invoice_no)}</b>, text(row.branches?.name), text(row.customers?.name), (row.sale_lines || []).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0), money(row.total_minor), money(row.paid_minor), <Status value={row.status}/>, date(row.occurred_at)])} empty={busy ? 'جارٍ تحميل الفواتير…' : undefined}/></Panel>;
-}
-
 export type ReturnForm = { saleId: string; documentNo: string; reason: string; variant: string; quantity: string };
 export function Returns({ rows, form, setForm, showCreate, sales, variants, onClose, onSave }: { rows: any[]; form: ReturnForm; setForm: Setter<ReturnForm>; showCreate: boolean; sales: any[]; variants: VariantOption[]; db: any; onClose: () => void; onSave: () => void }) {
   return <><Panel title="المرتجعات والاستبدال" sub="كل مرتجع مرتبط بفاتورة أصلية مع حركة مخزون عكسية"><Table headers={['رقم المستند','الفرع','الفاتورة الأصلية','السبب','القطع','التاريخ']} rows={rows.map((row) => [<b className="code-text">{text(row.document_no)}</b>, text(row.branches?.name), text(row.original_sale_id), text(row.reason), (row.return_lines || []).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0), date(row.created_at)])}/></Panel>
     {showCreate && <Modal title="تسجيل مرتجع على فاتورة أصلية" onClose={onClose}><div className="form-grid"><Field label="معرف الفاتورة الأصلية"><input value={form.saleId} onChange={(event) => setForm((current) => ({ ...current, saleId: event.target.value }))} placeholder="معرف الفاتورة من قاعدة البيانات"/></Field><Field label="المتغير المرتجع"><SelectOptions options={variants.map((item) => ({ id: item.id, label: `${item.sku} · ${item.size || ''} · ${item.color_name || ''}` }))} value={form.variant} onChange={(variant) => setForm((current) => ({ ...current, variant }))} placeholder="اختر الصنف"/></Field><Field label="الكمية"><input type="number" min="1" value={form.quantity} onChange={(event) => setForm((current) => ({ ...current, quantity: event.target.value }))}/></Field><Field label="رقم المستند"><input value={form.documentNo} onChange={(event) => setForm((current) => ({ ...current, documentNo: event.target.value }))}/></Field><Field label="سبب المرتجع"><textarea value={form.reason} onChange={(event) => setForm((current) => ({ ...current, reason: event.target.value }))}/></Field></div><p className="form-hint">يجب إدخال معرف فاتورة أصلية صالح، ويتحقق الخادم من الكمية التي تم بيعها ولم تُرجع سابقًا.</p><button type="button" className="primary-action" disabled={!form.saleId.trim() || !form.variant || Number(form.quantity) < 1 || !form.reason.trim()} onClick={onSave}>تسجيل المرتجع <RefreshCw size={16}/></button></Modal>}
   </>;
-}
-
-export function Orders({ rows, db, onRefresh, notify }: { rows: any[]; db: any; onRefresh: () => Promise<void>; notify: (message: string) => void }) {
-  return <Panel title="طلبات المتجر الإلكتروني" sub="متابعة الطلبات الواردة من الموقع ومصدر الحملة" tools={<button type="button" className="secondary-action" onClick={() => void onRefresh()}><RefreshCw size={14}/> تحديث</button>}><Table headers={['رقم الطلب','العميل','الهاتف','المحافظة','الحالة','المصدر','القطع','الإجمالي','التاريخ']} rows={rows.map((row) => [<b className="code-text">{text(row.order_no)}</b>, text(row.customers?.name), text(row.customers?.phone_last4), text(row.customers?.governorate), <Status value={row.status}/>, `${text(row.source)}${row.source_campaign ? ` · ${row.source_campaign}` : ''}`, (row.online_order_lines || []).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0), money(row.total_minor), date(row.created_at)])}/><small className="muted">{db ? 'حالة الطلبات تُعرض من قاعدة البيانات. انتقالات الحالة تتم وفق دورة اعتماد الطلب.' : 'قاعدة البيانات غير متصلة.'}</small></Panel>;
 }
 
 export type BranchForm = { code: string; name: string };
@@ -153,6 +139,3 @@ export function Permissions({ rows, profile, form, setForm, showCreate, onClose,
   </>;
 }
 
-export function Audit({ rows }: { rows: any[] }) {
-  return <Panel title="سجل النشاط والتدقيق" sub="تتبع العمليات المسجلة قبل وبعد التنفيذ"><Table headers={['العملية','الكيان','معرف السجل','المستخدم','قبل التعديل','بعد التعديل','التاريخ']} rows={rows.map((row) => [row.action, row.entity, text(row.entity_id), text(row.profiles?.full_name), <pre className="audit-json">{row.before_data ? JSON.stringify(row.before_data) : '—'}</pre>, <pre className="audit-json">{row.after_data ? JSON.stringify(row.after_data) : '—'}</pre>, date(row.created_at)])}/></Panel>;
-}

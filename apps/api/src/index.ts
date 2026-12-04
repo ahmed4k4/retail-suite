@@ -38,7 +38,7 @@ function keyProblem(env: Env): string | null {
   return null;
 }
 const withHint = (message: string, env: Env) => /permission denied/i.test(message) ? `${message} — ${keyProblem(env) || 'طبّق Migration 0026 (صلاحيات service_role) من SQL Editor.'}` : message;
-// The store company is STORE_COMPANY_ID, or (when unset) the only company in the database.
+// The store company is STORE_COMPANY_ID, or (when unset) the only NON-demo company in the database.
 const storeCompanyCache = new Map<string, string>();
 async function resolveStoreCompany(env: Env): Promise<{ id: string } | { error: string; message: string }> {
   if (env.STORE_COMPANY_ID) return { id: env.STORE_COMPANY_ID };
@@ -46,9 +46,10 @@ async function resolveStoreCompany(env: Env): Promise<{ id: string } | { error: 
   const cached = storeCompanyCache.get(key);
   if (cached) return { id: cached };
   try {
-    const { data, error } = await dbFor(env).from('companies').select('id').limit(2);
+    // Demo companies (is_demo = true) must never back the public storefront.
+    const { data, error } = await dbFor(env).from('companies').select('id').eq('is_demo', false).limit(2);
     if (error) { console.error('[store] company lookup failed', error.message); return { error: 'STORE_COMPANY_LOOKUP_FAILED', message: 'تعذر قراءة جدول الشركات: ' + error.message }; }
-    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة).` };
+    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة إنتاج غير تجريبية).` };
     storeCompanyCache.set(key, data[0].id);
     return { id: data[0].id };
   } catch (e) {
@@ -566,7 +567,7 @@ app.get('/v1/storefront/public', async c => {
       db.from('storefront_settings').select('setting_key,value,version,updated_at').eq('company_id', storeCompanyId).eq('published', true),
       db.from('branches').select('id,code,name').eq('company_id', storeCompanyId).eq('active', true).order('name'),
     ]);
-    if (settingsError || branchesError) { console.error('[store] storefront config failed', settingsError?.message, branchesError?.message); return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر: ' + withHint(String(settingsError?.message || branchesError?.message), c.env) + ' — تأكد من تطبيق كل migrations حتى 0024.'), 503); }
+    if (settingsError || branchesError) { console.error('[store] storefront config failed', settingsError?.message, branchesError?.message); return c.json(jsonError('STOREFRONT_CONFIG_UNAVAILABLE', 503, 'تعذر تحميل إعدادات المتجر: ' + withHint(String(settingsError?.message || branchesError?.message), c.env) + ' — تأكد من تطبيق كل migrations حتى 0028.'), 503); }
     const config: Record<string, any> = {};
     for (const item of settings || []) config[item.setting_key] = item.value;
     const branchDetails = Array.isArray(config.branches?.items) ? config.branches.items : [];
@@ -574,7 +575,7 @@ app.get('/v1/storefront/public', async c => {
     const publicBranches = config.branches?.showBranches === false ? [] : (branches || []).flatMap((branch: any) => {
       const details: any = detailsByCode.get(branch.code);
       if (!details || details.visible === false) return [];
-      return [{ ...branch, address: String(details.address || ''), phone: String(details.phone || ''), whatsapp_number: String(details.whatsappNumber || ''), maps_url: String(details.mapsUrl || ''), opening_hours: details.openingHours || {} }];
+      return [{ ...branch, address: String(details.address || ''), phone: String(details.phone || ''), whatsapp_number: String(details.whatsappNumber || ''), maps_url: String(details.mapsUrl || ''), image_url: String(details.imageUrl || ''), opening_hours: details.openingHours || {} }];
     });
     return c.json({ ok: true, config, branches: publicBranches, version: Math.max(0, ...(settings || []).map((x: any) => Number(x.version || 0))), updatedAt: new Date().toISOString() });
   } catch (e) {
@@ -747,7 +748,7 @@ app.get('/v1/sync/bootstrap', async c => {
   const [{ data: branch }, { data: models, error: modelsError }, { data: customers, error: customerError }, { data: quotaRows, error: quotaError }, { data: cursorRows }] = await Promise.all([
     db.from('branches').select('id,code,name,active').eq('id', branchId).eq('company_id', device.company_id).single(),
     db.from('models').select('id,code,name,base_price_minor,active,created_at').eq('company_id', device.company_id).order('created_at', { ascending: true }).limit(2000),
-    db.from('customers').select('id,name,phone_normalized,phone_last4,updated_at').eq('company_id', device.company_id).order('updated_at', { ascending: false }).limit(3000),
+    db.from('customers').select('id,name,phone_normalized,phone_last4,updated_at').eq('company_id', device.company_id).is('merged_into', null).order('updated_at', { ascending: false }).limit(3000),
     db.from('branch_offline_quotas').select('variant_id,allocated,consumed,valid_until,version').eq('branch_id', branchId).gt('valid_until', new Date().toISOString()).limit(10000),
     db.from('change_log').select('seq').eq('company_id', device.company_id).order('seq', { ascending: false }).limit(1),
   ]);

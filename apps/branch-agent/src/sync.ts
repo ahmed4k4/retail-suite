@@ -102,7 +102,8 @@ function applyChanges(changes: any[], locationId: string) {
       if (change.operation === 'DELETE' || (p.valid_until && new Date(p.valid_until).getTime()<=Date.now())) stock.run(p.variant_id,locationId,0,0);
       else { const remaining=Math.max(0,Number(p.allocated||0)-Number(p.consumed||0)); stock.run(p.variant_id,locationId,remaining,remaining); }
     } else if (change.entity === 'customers') {
-      if (change.operation === 'DELETE') db.prepare('delete from customers where id=?').run(change.entity_id);
+      // a customer merged into another one (migration 0028) disappears from the branch list; its phone resolves to the survivor
+      if (change.operation === 'DELETE' || p.merged_into) db.prepare('delete from customers where id=?').run(change.entity_id);
       else customer.run(p.id,p.name,p.phone_normalized,p.phone_last4,p.updated_at||new Date().toISOString());
     }
   }

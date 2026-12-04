@@ -8,6 +8,6 @@ export type StorefrontConfig = {
   theme?: { accent?: string; ink?: string; paper?: string; dark?: string; themeColor?: string };
   marketing?: { metaPixelId?: string; googleSiteVerification?: string };
   navigation?: { links?: Array<{ label: string; href: string }>; footerLinks?: Array<{ label: string; href: string; group?: 'shop'|'service'|'brand' }> };
-  branches?: { showBranches?: boolean; intro?: string; items?: Array<{ code: string; visible?: boolean; address?: string; phone?: string; whatsappNumber?: string; mapsUrl?: string; openingHours?: Record<string, string> }> };
+  branches?: { showBranches?: boolean; intro?: string; items?: Array<{ code: string; visible?: boolean; address?: string; phone?: string; whatsappNumber?: string; mapsUrl?: string; imageUrl?: string; openingHours?: Record<string, string> }> };
 };
-export type StoreBranch = { id: string; code: string; name: string; address?: string; phone?: string; whatsapp_number?: string; maps_url?: string; opening_hours?: Record<string, string> };
+export type StoreBranch = { id: string; code: string; name: string; address?: string; phone?: string; whatsapp_number?: string; maps_url?: string; image_url?: string; opening_hours?: Record<string, string> };

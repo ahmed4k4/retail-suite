@@ -2,7 +2,7 @@ import type { MetadataRoute } from 'next';
 import { getServerStoreData, getStoreBaseUrl } from '@/lib/store-api';
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = getStoreBaseUrl();
-  const routes = ['', '/shop', '/new-arrivals', '/collections', '/about', '/contact', '/shipping-returns', '/size-guide'];
+  const routes = ['', '/shop', '/new-arrivals', '/collections', '/about', '/contact', '/branches', '/shipping-returns', '/size-guide'];
   const staticEntries = routes.map(route => ({ url: `${base}${route}`, lastModified: new Date(), changeFrequency: route === '' ? 'daily' as const : 'weekly' as const, priority: route === '' ? 1 : 0.7 }));
   const { products, categories } = await getServerStoreData();
   const categoryEntries = categories.map(category => ({ url: `${base}/collections/${encodeURIComponent(category.slug)}`, lastModified: category.updatedAt ? new Date(category.updatedAt) : new Date(), changeFrequency: 'weekly' as const, priority: 0.7 }));

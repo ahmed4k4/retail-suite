@@ -8,7 +8,7 @@ select set_config('request.jwt.claim.sub', 'd1000000-0000-4000-8000-000000000001
        set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-000000000001","role":"authenticated"}', false);
 
 -- 1) Storefront content: UPSERT every group (migration 0017 pre-creates EMPTY rows, so "do nothing" left them empty).
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; begin
   insert into public.storefront_settings(company_id, setting_key, value, published, version, created_by, updated_by) values
    (c, 'brand', '{"name":"BIGGEST","tagline":"ملابس رجالي بمقاسات كبيرة","description":"متجر متخصص في الملابس الرجالي للمقاسات الكبيرة: راحة في القصّة وخامات تتحمل الاستخدام اليومي. (بيانات تجريبية)","aboutTitle":"BIGGEST — ملابس رجالي بمقاسات كبيرة","aboutIntro":"نصنع ونختار قطعًا مفصّلة خصيصًا للمقاسات الكبيرة من 3XL إلى 7XL وبناطيل من 44 إلى 54.","brandStory":"بدأت BIGGEST لأن الرجل صاحب المقاس الكبير كان يجد اختيارات قليلة وقصّات لا تناسبه. اليوم نقدم تشكيلة كاملة بتفاصيل واضحة لكل مقاس.","mission":"أن يجد كل رجل مقاسه الحقيقي بأسلوب أنيق وسعر عادل.","logoUrl":"/brand/logo-black.png","country":"مصر","currency":"EGP"}'::jsonb, true, 1, sa, sa),
    (c, 'homepage', '{"announcement":"نسخة تجريبية: جميع المنتجات والأسعار بيانات وهمية","heroEyebrow":"BIG & TALL MENSWEAR","heroTitle":"مقاسك الحقيقي. أسلوبك الكامل.","heroDescription":"من 3XL إلى 7XL وبناطيل من 44 إلى 54 بتفاصيل مقاس وتوفر واضحة لكل قطعة.","heroImageUrl":"/demo-media/m0024-1.svg","featuredTitle":"الأكثر طلبًا","newArrivalsTitle":"وصل حديثًا","trustLine":"مقاسات كبيرة · تفاصيل واضحة · خدمة عملاء محلية","promiseOneTitle":"توصيل لكل المحافظات","promiseOneText":"شحن خلال 2-4 أيام عمل مع تتبع الطلب","promiseTwoTitle":"دليل المقاسات","promiseTwoText":"قارن قياسات القطعة قبل الاختيار","promiseThreeTitle":"توفر واضح","promiseThreeText":"المقاس واللون المتاح يظهر قبل الطلب","featureTitle":"المقاس المناسب جزء من الأناقة","featureDescription":"قصّات مريحة عند الصدر والكتف والخصر مصممة للمقاسات الكبيرة.","newsletterTitle":"ابقَ على اطلاع","newsletterDescription":"تواصل معنا على واتساب لمعرفة أحدث الموديلات والعروض."}'::jsonb, true, 1, sa, sa),
@@ -26,7 +26,7 @@ exception when others then raise notice 'DEMO_COMPLETE step storefront skipped: 
 end $$;
 
 -- 2) Catalog completeness: barcodes (EAN-13 with check digit), category covers, product sources, code aliases.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
   with n as (
     select v.id, row_number() over (order by v.sku, v.id) as rn
     from public.variants v join public.models m on m.id = v.model_id
@@ -40,7 +40,7 @@ do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
 exception when others then raise notice 'DEMO_COMPLETE step barcodes skipped: %', sqlerrm;
 end $$;
 
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; begin
   update public.categories cat set cover_image_url = (
       select mi.storage_key from public.model_images mi join public.models m on m.id = mi.model_id
       where m.category_id = cat.id order by m.code, mi.sort_order limit 1)
@@ -54,7 +54,7 @@ do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa cons
 exception when others then raise notice 'DEMO_COMPLETE step categories/product_sources skipped: %', sqlerrm;
 end $$;
 
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
   insert into public.code_value_aliases(template_id, value_key, value_code, label, color_hex, active, used)
   select t.id, 'color', v.color_code, v.color_name,
          case v.color_name when 'أسود' then '#1d1d1f' when 'كحلي' then '#1d2b4f' when 'رمادي' then '#8a8d91' when 'أبيض' then '#f1efe9' when 'زيتي' then '#4b5a3c'
@@ -72,7 +72,7 @@ exception when others then raise notice 'DEMO_COMPLETE step code aliases skipped
 end $$;
 
 -- 3) More stock intakes (spread over the last ~55 days) and stock adjustments.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; loc record; n int := 0; k int; lines jsonb; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; loc record; n int := 0; k int; lines jsonb; begin
   for loc in select id, kind from public.locations where company_id = c order by kind, id loop
     for k in 1..2 loop
       n := n + 1;
@@ -91,7 +91,7 @@ do $$ begin
 exception when others then raise notice 'DEMO_COMPLETE step intake dates skipped: %', sqlerrm;
 end $$;
 
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; loc record; n int := 0; k int; lines jsonb;
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; loc record; n int := 0; k int; lines jsonb;
   reasons text[] := array['جرد دوري - تسوية فروقات', 'قطع تالفة أثناء التخزين', 'عينات تصوير للمتجر', 'تصحيح خطأ عد سابق'];
 begin
   for loc in select id from public.locations where company_id = c and kind in ('branch', 'main_warehouse') order by id loop
@@ -108,7 +108,7 @@ exception when others then raise notice 'DEMO_COMPLETE step adjustments skipped:
 end $$;
 
 -- 4) Transfers in every state (draft / approved / in transit / received) from the warehouse to each branch.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; wh constant uuid := '30000000-0000-4000-8000-000000000001';
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; wh constant uuid := 'd3000000-0000-4000-8000-000000000001';
   b record; st int; tid uuid; lines jsonb; n int := 1;
 begin
   for b in select id as loc_id from public.locations where company_id = c and kind = 'branch' order by name loop
@@ -133,7 +133,7 @@ exception when others then raise notice 'DEMO_COMPLETE step transfer dates skipp
 end $$;
 
 -- 5) Returns (45) with their refund movements in the branch cashbox.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
   s record; n int := 0; rid uuid; v uuid;
   reasons text[] := array['مقاس غير مناسب', 'عيب تصنيع', 'تغيير رأي العميل', 'لون مختلف عن المتوقع'];
 begin
@@ -158,7 +158,7 @@ exception when others then raise notice 'DEMO_COMPLETE step returns skipped: %',
 end $$;
 
 -- 6) 54 more online orders (varied sources, campaigns, governorates, repeat customers) in every status, spread over 45 days.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; online constant uuid := '30000000-0000-4000-8000-000000000003';
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; online constant uuid := 'd3000000-0000-4000-8000-000000000005';
   i int; ni int; ord_id uuid; items jsonb;
   names text[] := array['محمد','أحمد','محمود','مصطفى','عمر','يوسف','كريم','حسن','إبراهيم','خالد','طارق','هشام'];
   lasts text[] := array['السيد','عبد الله','فتحي','النجار','الشريف','منصور','عثمان','الجمال'];
@@ -188,7 +188,7 @@ exception when others then raise notice 'DEMO_COMPLETE step orders skipped: %', 
 end $$;
 
 -- 7) Customers: notes, tags and aliases so no column is blank.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
   update public.customers set
     notes = (array['عميل دائم يفضل الألوان الداكنة','يفضل الدفع عند الاستلام','طلب مقاس خاص مرة سابقة','اشترى من فرعين مختلفين','يتابعنا على فيسبوك','يفضل التوصيل مساءً'])[1 + abs(hashtext(id::text)) % 6],
     tags = case abs(hashtext(id::text)) % 5 when 0 then array['vip','big-size'] when 1 then array['wholesale-interest'] when 2 then array['online'] else array['walk-in'] end,
@@ -201,7 +201,7 @@ exception when others then raise notice 'DEMO_COMPLETE step customers skipped: %
 end $$;
 
 -- 8) Cash shifts (one closed shift per branch per day for 45 days) + cashbox ledger.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
   b record; d int; cashier uuid; opened timestamptz; closed timestamptz; opening bigint; cash_sales bigint; expected bigint; actual bigint; sid uuid;
 begin
   for b in select br.id, br.code, (select cb.id from public.cashboxes cb where cb.branch_id = br.id and cb.company_id = c order by cb.name limit 1) as cb
@@ -233,7 +233,7 @@ exception when others then raise notice 'DEMO_COMPLETE step shifts skipped: %', 
 end $$;
 
 -- 9) Finance: expenses for every branch + company level (all with receipts), cashbox ledger entries.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
   b record; d int; eid uuid; amt bigint; ts timestamptz;
   cat text[] := array['إيجار','كهرباء','مياه','نظافة','شحن وتوصيل','إعلانات فيسبوك','صيانة','مرتبات إضافية','مستلزمات تغليف','إنترنت واتصالات'];
 begin
@@ -268,7 +268,7 @@ exception when others then raise notice 'DEMO_COMPLETE step finance skipped: %',
 end $$;
 
 -- 10) Offline quotas for every branch (real RPC), partially consumed.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; b record; lines jsonb; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; b record; lines jsonb; begin
   for b in select br.id, loc.id as loc_id from public.branches br join public.locations loc on loc.branch_id = br.id and loc.kind = 'branch' where br.company_id = c and br.active loop
     select jsonb_agg(jsonb_build_object('variantId', x.variant_id, 'quantity', 2)) into lines
       from (select bal.variant_id from public.inventory_balances bal where bal.location_id = b.loc_id and bal.available_quantity >= 4 order by random() limit 25) x;
@@ -280,7 +280,7 @@ exception when others then raise notice 'DEMO_COMPLETE step quotas skipped: %', 
 end $$;
 
 -- 11) Attendance: approved leave / holidays, then close last month.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; e record; d int; n int := 0; kind text;
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; e record; d int; n int := 0; kind text;
   prev date := (date_trunc('month', ((now() at time zone 'Africa/Cairo')::date - interval '1 month')))::date;
 begin
   for e in select id from public.profiles where company_id = c and role in ('cashier','branch_manager','stock_keeper') and active order by id loop
@@ -301,7 +301,7 @@ exception when others then raise notice 'DEMO_COMPLETE step attendance skipped: 
 end $$;
 
 -- 12) Permission requests in every status, settings history, storefront edit grants.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001';
   keys text[]; reqs uuid[]; i int; s text; created timestamptz;
   st text[] := array['pending','approved','used','expired','rejected'];
   reasons text[] := array['تعديل سعر موديل قبل العرض','تسوية جرد بعد مراجعة المخزن','تغيير بيانات موظف','تعديل إعدادات المتجر الإلكتروني','تسجيل جهاز نقطة بيع جديد','تغيير سياسة مخزون المتجر'];
@@ -322,7 +322,7 @@ begin
 exception when others then raise notice 'DEMO_COMPLETE step permissions skipped: %', sqlerrm;
 end $$;
 
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; begin
   insert into public.settings_versions(company_id, key, value, version, change_level, created_by, created_at)
   select c, d.key, d.default_value, 1, coalesce(sx.level, 'free'), sa, now() - interval '40 days'
   from public.setting_definitions d left join public.sensitive_actions sx on sx.company_id = d.company_id and sx.action_key = 'settings.' || d.key
@@ -347,7 +347,7 @@ exception when others then raise notice 'DEMO_COMPLETE step settings/grants skip
 end $$;
 
 -- 13) Devices, backups, usage, snapshots, invoice templates, print logs, ETA receipts.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
   insert into public.sync_devices(id, company_id, branch_id, last_cursor, last_seen_at, active, token_hash)
   select d.id, c, d.branch_id, 1000 + abs(hashtext(d.id)) % 9000, now() - make_interval(mins => abs(hashtext(d.id)) % 90), d.active,
          encode(sha256(convert_to('demo-token-' || d.id, 'UTF8')), 'hex')
@@ -359,7 +359,7 @@ do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
 exception when others then raise notice 'DEMO_COMPLETE step devices skipped: %', sqlerrm;
 end $$;
 
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
   insert into public.backup_runs(started_at, finished_at, status, backup_path, bytes, error, verified_restore_at)
   select (date_trunc('day', now()) - make_interval(days => g)) + interval '3 hours',
          (date_trunc('day', now()) - make_interval(days => g)) + interval '3 hours' + make_interval(mins => 4 + g % 6),
@@ -379,7 +379,7 @@ do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
 exception when others then raise notice 'DEMO_COMPLETE step backups/usage skipped: %', sqlerrm;
 end $$;
 
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; tpl uuid;
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; sa constant uuid := 'd1000000-0000-4000-8000-000000000001'; tpl uuid;
   layout jsonb := '{"header":{"title":"BIGGEST","subtitle":"ملابس رجالي بمقاسات كبيرة","showLogo":true},"fields":["invoice_no","date","cashier","customer"],"footer":{"text":"شكرًا لزيارتكم - الاستبدال خلال 14 يومًا بالفاتورة","showQr":true}}'::jsonb;
 begin
   insert into public.invoice_templates(company_id, branch_id, name, paper_width_mm, layout, version, active, created_by)
@@ -402,7 +402,7 @@ exception when others then raise notice 'DEMO_COMPLETE step invoices/eta skipped
 end $$;
 
 -- 14) Audit trail filler (120 rows across staff, actions and 58 days) so the audit screen is never thin.
-do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
   with staff as (select id, branch_id, row_number() over (order by id) as rn from public.profiles where company_id = c),
        cnt as (select count(*)::int as n from staff),
        acts as (select * from (values (0,'login.success','session'),(1,'model.updated','model'),(2,'price.changed','model'),(3,'stock.adjusted','stock_adjustment'),(4,'transfer.dispatched','transfer'),
@@ -415,4 +415,12 @@ do $$ declare c constant uuid := '10000000-0000-4000-8000-000000000001'; begin
   join staff s on s.rn = 1 + g % cnt.n
   join acts a on a.k = g % 10;
 exception when others then raise notice 'DEMO_COMPLETE step audit skipped: %', sqlerrm;
+end $$;
+
+-- Payment states for the demo online orders (set as the database owner, i.e. outside any browser session).
+do $$ declare c constant uuid := '10000000-0000-4000-8000-0000000000d1'; begin
+  update public.online_orders set payment_status = 'paid', payment_method = 'instapay', payment_reference = 'DEMO-PAY-' || order_no, payment_verified_at = now()
+   where company_id = c and status in ('shipped','fulfilled');
+  update public.online_orders set payment_status = 'awaiting_verification', payment_method = 'instapay'
+   where company_id = c and status in ('confirmed','preparing') and payment_status = 'unpaid';
 end $$;
