@@ -13,6 +13,17 @@ const mediaDir = path.join(root, 'apps/store/public/demo-media');
 rmSync(mediaDir, { recursive: true, force: true });
 mkdirSync(mediaDir, { recursive: true });
 mkdirSync(path.dirname(outSql), { recursive: true });
+// Storefront illustration per branch (referenced by the branch details in the storefront settings).
+for (const [code, hue] of [['DCAI', 150], ['DALX', 190], ['DTNT', 230]]) {
+  writeFileSync(path.join(mediaDir, `branch-${code.toLowerCase()}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-label="BIGGEST ${code}">
+<rect width="1280" height="720" fill="#e9e5dc"/><rect y="520" width="1280" height="200" fill="#cfc9bb"/>
+<rect x="190" y="150" width="900" height="400" fill="hsl(${hue},12%,22%)"/><rect x="190" y="150" width="900" height="90" fill="#111"/>
+<text x="640" y="210" text-anchor="middle" font-family="Arial, sans-serif" font-size="46" letter-spacing="14" fill="#f4f1ea">BIGGEST</text>
+<rect x="260" y="290" width="330" height="260" fill="#f4f1ea" opacity=".9"/><rect x="690" y="290" width="330" height="260" fill="#f4f1ea" opacity=".9"/>
+<rect x="590" y="330" width="100" height="220" fill="#111"/>
+<text x="640" y="610" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" fill="#4b4a45">${code}</text></svg>`);
+}
+
 
 const C = '10000000-0000-4000-8000-000000000001'; // the one and only company (migration 0006)
 // d3/1 (main warehouse) and d3/5 (online stock) reuse the locations created by migration 0006.

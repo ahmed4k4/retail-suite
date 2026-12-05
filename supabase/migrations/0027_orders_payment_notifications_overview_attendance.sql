@@ -438,7 +438,7 @@ begin
   if r in ('super_admin','admin') then
     select count(*) into pend_appr from public.permission_grants where company_id = c and status = 'pending';
   end if;
-  select count(*) into pend_sync from public.outbox where company_id = c and received_at is null and (b is null or branch_id = b);
+  select count(*) into pend_sync from public.outbox where company_id = c and processed_at is null and (b is null or branch_id = b);
 
   select count(*) filter (where color = 'red'), count(*) into att_red, att_events from public.attendance_events
    where company_id = c and event_type in ('clock_in','clock_out')

@@ -131,3 +131,12 @@ select t.login('aaaaaaaa-0000-4000-8000-000000000004');
 select t.fails($$select * from public.admin_expense_report(current_date - 7, current_date)$$, 'FORBIDDEN', 'cashier cannot read the expense report');
 select t.ok((select count(*) from public.admin_attendance_report(current_date - 90, current_date)) <= 1, 'cashier only sees their own attendance');
 select t.logout();
+
+-- Sync resilience: failed branch events are listed for admins only.
+select t.login('aaaaaaaa-0000-4000-8000-000000000004');
+select t.fails($$select * from public.admin_failed_outbox()$$, 'FORBIDDEN', 'cashier cannot list failed branch events');
+select t.logout();
+select t.login('aaaaaaaa-0000-4000-8000-000000000002');
+select t.ok((select count(*) from public.admin_failed_outbox()) >= 0, 'admin can list failed branch events');
+select t.fails($$select public.retry_quarantined_outbox('99999999-0000-4000-8000-000000000009')$$, 'EVENT_NOT_FOUND', 'retry validates the event');
+select t.logout();

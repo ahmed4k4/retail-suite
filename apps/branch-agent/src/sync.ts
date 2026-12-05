@@ -81,6 +81,19 @@ async function pushPending() {
   }
 }
 
+// Net quantity per variant that was sold/returned locally but is NOT yet confirmed by the server. A quota pulled from the cloud does
+// not include these yet, so they must be subtracted or the branch could oversell right after a pull.
+function unsyncedNetSales(): Map<string, number> {
+  const net = new Map<string, number>();
+  const rows = db.prepare("select event_type,payload from outbox where status in ('pending','failed','blocked') and event_type in ('sale.posted','return.posted')").all() as any[];
+  for (const row of rows) {
+    let payload: any; try { payload = JSON.parse(row.payload); } catch { continue; }
+    const sign = row.event_type === 'sale.posted' ? 1 : -1;
+    for (const line of payload.lines || []) net.set(line.variantId, (net.get(line.variantId) || 0) + sign * Number(line.quantity || 0));
+  }
+  return net;
+}
+
 function applyChanges(changes: any[], locationId: string) {
   const product = db.prepare(`insert into products(id,model_code,name,price_minor,active,updated_at) values(?,?,?,?,?,?)
     on conflict(id) do update set model_code=excluded.model_code,name=excluded.name,price_minor=excluded.price_minor,active=excluded.active,updated_at=excluded.updated_at`);
@@ -90,6 +103,7 @@ function applyChanges(changes: any[], locationId: string) {
     on conflict(variant_id,location_id) do update set on_hand=excluded.on_hand,offline_quota=excluded.offline_quota`);
   const customer = db.prepare(`insert into customers(id,name,phone_normalized,phone_last4,updated_at) values(?,?,?,?,?)
     on conflict(phone_normalized) do update set name=case when excluded.updated_at>=customers.updated_at then excluded.name else customers.name end,updated_at=max(customers.updated_at,excluded.updated_at)`);
+  const unsynced = unsyncedNetSales();
   for (const change of changes) {
     const p = change.payload || {};
     if (change.entity === 'models') {
@@ -100,7 +114,7 @@ function applyChanges(changes: any[], locationId: string) {
       else variant.run(p.id,p.model_id,p.sku,p.size,p.color_name,p.barcode||null,p.active?1:0);
     } else if (change.entity === 'branch_offline_quotas') {
       if (change.operation === 'DELETE' || (p.valid_until && new Date(p.valid_until).getTime()<=Date.now())) stock.run(p.variant_id,locationId,0,0);
-      else { const remaining=Math.max(0,Number(p.allocated||0)-Number(p.consumed||0)); stock.run(p.variant_id,locationId,remaining,remaining); }
+      else { const remaining=Math.max(0,Number(p.allocated||0)-Number(p.consumed||0)-(unsynced.get(p.variant_id)||0)); stock.run(p.variant_id,locationId,remaining,remaining); }
     } else if (change.entity === 'customers') {
       // a customer merged into another one (migration 0028) disappears from the branch list; its phone resolves to the survivor
       if (change.operation === 'DELETE' || p.merged_into) db.prepare('delete from customers where id=?').run(change.entity_id);

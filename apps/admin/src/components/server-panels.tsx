@@ -370,3 +370,30 @@ export function CashboxLedger({ db, refreshKey, role }: { db: any; refreshKey: n
     </>
   );
 }
+
+/* ------------------------------------------------- Failed branch events */
+export function QuarantinePanel({ db, role }: { db: any; role: string }) {
+  const [rows, setRows] = useState<any[]>([]);
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = async () => { const r = await db.rpc('admin_failed_outbox'); if (r.error) setError(r.error.message); else { setRows(r.data || []); setError(''); } };
+  useEffect(() => { if (['super_admin', 'admin'].includes(role)) void load(); }, [db, role]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!['super_admin', 'admin'].includes(role)) return null;
+  async function retry(id: string) {
+    setBusy(true); setOk(''); setError('');
+    const r = await db.rpc('retry_quarantined_outbox', { p_id: id });
+    setBusy(false);
+    if (r.error) setError(r.error.message); else { setOk(`أُعيدت معالجة قائمة الجهاز: ${r.data?.processed ?? 0} عملية، ${r.data?.quarantined ?? 0} ما زالت متعثرة.`); }
+    await load();
+  }
+  return (
+    <Panel title="عمليات الفروع المتعثرة" sub="عملية فشلت معالجتها في الخادم فعُزلت حتى لا تعطّل بقية مبيعات الفرع. أصلح السبب (مثل موظف أو موقع غير مهيأ) ثم أعد المعالجة.">
+      {error && <div className="inline-error" role="alert">{error}</div>}
+      {ok && <div className="notice success">{ok}</div>}
+      <div className="table-scroll srv-table"><table className="pro-table"><thead><tr><th>الفرع</th><th>الجهاز</th><th>العملية</th><th>سبب الفشل</th><th>عُزلت في</th><th /></tr></thead><tbody>
+        {rows.map((r) => <tr key={r.id}><td data-label="الفرع">{r.branch_name}</td><td data-label="الجهاز" dir="ltr">{r.device_id}</td><td data-label="العملية"><span className="code-text">{r.event_type}</span></td><td data-label="السبب">{dash(r.error)}</td><td data-label="عُزلت في">{when(r.quarantined_at)}</td><td><button type="button" className="table-action" disabled={busy} onClick={() => retry(r.id)}>إعادة المعالجة</button></td></tr>)}
+      </tbody></table>{rows.length === 0 && <div className="empty-row"><b>لا توجد عمليات متعثرة</b><small>كل عمليات الفروع المستلمة تُعالَج بنجاح.</small></div>}</div>
+    </Panel>
+  );
+}
