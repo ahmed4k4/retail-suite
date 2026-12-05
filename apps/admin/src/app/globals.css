@@ -140,3 +140,4 @@
   .kv{grid-template-columns:1fr}
 }
 @media(max-width:430px){.top-icon.notif-button{display:grid}}
+.row-alert td{background:#fff7f6}

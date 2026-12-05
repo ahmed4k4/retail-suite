@@ -46,7 +46,9 @@ begin
   if (new.payment_status, new.payment_method, new.payment_reference, new.payment_verified_by, new.payment_verified_at)
      is distinct from
      (old.payment_status, old.payment_method, old.payment_reference, old.payment_verified_by, old.payment_verified_at) then
-    if auth.uid() is not null and coalesce(current_setting('app.payment_rpc', true), '') <> '1' then
+    -- Block API roles (authenticated/anon) unless the verification RPC set the flag. The decision is based on the database role,
+    -- NOT on auth.uid(): seed scripts and the SQL editor may carry a JWT subject while running as the owner.
+    if current_user in ('authenticated','anon') and coalesce(current_setting('app.payment_rpc', true), '') <> '1' then
       raise exception 'PAYMENT_STATUS_VIA_VERIFICATION_ONLY';
     end if;
   end if;

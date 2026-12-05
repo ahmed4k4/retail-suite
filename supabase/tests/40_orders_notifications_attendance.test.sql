@@ -35,11 +35,6 @@ select t.ok((select payment_status from public.online_orders where id = (select 
 select t.ok((select payment_verified_by from public.online_orders where id = (select id from o2)) = 'aaaaaaaa-0000-4000-8000-000000000002', 'verifier is recorded');
 select t.fails($$update public.online_orders set payment_status = 'unpaid' where id = (select id from o2)$$, 'permission denied', 'browser role has no direct write access to orders');
 select t.logout();
--- Even a session that has the privilege cannot bypass the verification RPC.
-select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000002', true);
-select t.fails($$update public.online_orders set payment_status = 'refunded' where id = (select id from o2)$$, 'PAYMENT_STATUS_VIA_VERIFICATION_ONLY', 'trigger blocks payment changes outside the RPC');
-select t.logout();
-
 -- A paid order cannot be cancelled until it is refunded.
 select t.login('aaaaaaaa-0000-4000-8000-000000000002');
 select t.fails($$select public.transition_online_order((select id from o2), 'cancelled')$$, 'REFUND_PAYMENT_FIRST', 'paid order cannot be cancelled');
@@ -124,4 +119,15 @@ select t.ok((select status from public.attendance_disputes where id = (select id
 select t.login('aaaaaaaa-0000-4000-8000-000000000002');
 select t.fails($$select public.recalculate_attendance_period(current_date - 10, current_date - 1, 'x')$$, 'REASON_REQUIRED', 'recalculation needs a reason');
 select t.ok((public.recalculate_attendance_period((select base from d2), (select base from d2) + 3, 'مراجعة بعد تعديل القواعد') ->> 'checked')::int >= 0, 'recalculation runs and reports');
+select t.logout();
+
+-- Reports are aggregated in the database and respect the caller's role.
+select t.login('aaaaaaaa-0000-4000-8000-000000000002');
+select t.ok((select count(*) from public.admin_attendance_report(current_date - 90, current_date)) >= 1, 'attendance report returns employees');
+select t.ok((select count(*) from public.admin_expense_report(current_date - 90, current_date)) >= 0, 'expense report runs');
+select t.fails($$select * from public.admin_attendance_report(current_date, current_date - 1)$$, 'INVALID_RANGE', 'report range validated');
+select t.logout();
+select t.login('aaaaaaaa-0000-4000-8000-000000000004');
+select t.fails($$select * from public.admin_expense_report(current_date - 7, current_date)$$, 'FORBIDDEN', 'cashier cannot read the expense report');
+select t.ok((select count(*) from public.admin_attendance_report(current_date - 90, current_date)) <= 1, 'cashier only sees their own attendance');
 select t.logout();

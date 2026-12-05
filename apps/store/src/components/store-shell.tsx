@@ -20,14 +20,14 @@ const safeImage = (value?: string, fallback = '') => value && (safeHttps(value) 
 
 export function StoreHeader({ initial }: { initial?: { config: import('@/lib/storefront').StorefrontConfig; branches: import('@/lib/storefront').StoreBranch[] } }) {
   const { cartCount, wishlist } = useStore();
-  const { config, branches } = useStorefront(initial);
+  const { config } = useStorefront(initial);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const brandName = config.brand?.name || 'BIGGEST';
   const baseLinks = config.navigation?.links?.length ? config.navigation.links : defaultNav;
-  // the branches page is always reachable from the Navbar while at least one branch is published
-  const links = branches.length && !baseLinks.some(item => item.href === '/branches') ? [...baseLinks, { label: 'الفروع', href: '/branches' }] : baseLinks;
+  // the branches page is always reachable from the Navbar (the page itself explains when no branch is published yet)
+  const links = baseLinks.some(item => item.href === '/branches') ? baseLinks : [...baseLinks, { label: 'الفروع', href: '/branches' }];
   function search() { const value = query.trim(); if (value) window.location.href = `/search?q=${encodeURIComponent(value)}`; }
   return <>
     <div className="store-announcement"><span>{config.homepage?.announcement || 'ملابس رجالي بمقاسات كبيرة — BIG & TALL'}</span><i/><span>اعرف مقاسك قبل الطلب من دليل المقاسات</span></div>
@@ -47,7 +47,7 @@ export function StoreHeader({ initial }: { initial?: { config: import('@/lib/sto
 }
 
 export function StoreFooter({ initial }: { initial?: { config: import('@/lib/storefront').StorefrontConfig; branches: import('@/lib/storefront').StoreBranch[] } }) {
-  const { config, branches } = useStorefront(initial);
+  const { config } = useStorefront(initial);
   const social = [
     ['Facebook', safeHttps(config.contact?.facebookUrl)], ['Instagram', safeHttps(config.contact?.instagramUrl)],
     ['TikTok', safeHttps(config.contact?.tiktokUrl)], ['YouTube', safeHttps(config.contact?.youtubeUrl)],

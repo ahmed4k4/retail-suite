@@ -94,25 +94,24 @@ if (!/export\s+const\s+metadata/.test(accountLayout)) failures.push('Account Ser
 
 const dashboardSource = await readFile(path.join(root, 'apps/admin/src/components/dashboard.tsx'), 'utf8').catch(() => '');
 const panelsSource = await readFile(path.join(root, 'apps/admin/src/components/dashboard-panels.tsx'), 'utf8').catch(() => '');
-const requiredPanels = ['Intake', 'Stock', 'Transfers', 'Returns', 'Branches', 'Quotas', 'Attendance', 'Shifts', 'Finance', 'Reports', 'Permissions'];
+const requiredPanels = ['Intake', 'Stock', 'Transfers', 'Returns', 'Branches', 'Quotas', 'Attendance', 'Finance', 'Permissions'];
 for (const name of requiredPanels) {
   if (!new RegExp(`\\b${name}\\b`).test(dashboardSource) || !new RegExp(`export\\s+function\\s+${name}\\b`).test(panelsSource)) {
     failures.push(`Dashboard panel ${name} is missing or not exported from dashboard-panels.tsx.`);
   }
 }
 // v2.9: server-driven panels, notifications, demo isolation and cleanup guarantees.
-for (const file of ['apps/admin/src/components/data-table.tsx', 'apps/admin/src/components/overview-panel.tsx', 'apps/admin/src/components/orders-panel.tsx', 'apps/admin/src/components/notification-bell.tsx', 'apps/admin/src/components/server-panels.tsx', 'apps/admin/src/components/attendance-ops-panel.tsx', 'apps/store/src/app/branches/page.tsx', 'supabase/migrations/0027_orders_payment_notifications_overview_attendance.sql', 'supabase/migrations/0028_customer_duplicates.sql', 'supabase/seed/demo-auth-repair.sql']) {
+for (const file of ['apps/admin/src/components/data-table.tsx', 'apps/admin/src/components/overview-panel.tsx', 'apps/admin/src/components/orders-panel.tsx', 'apps/admin/src/components/notification-bell.tsx', 'apps/admin/src/components/server-panels.tsx', 'apps/admin/src/components/attendance-ops-panel.tsx', 'apps/admin/src/components/reports-panel.tsx', 'supabase/migrations/0029_order_payment_guard_by_role.sql', 'supabase/migrations/0030_report_functions.sql', 'apps/store/src/app/branches/page.tsx', 'supabase/migrations/0027_orders_payment_notifications_overview_attendance.sql', 'supabase/migrations/0028_customer_duplicates.sql', 'supabase/seed/demo-auth-repair.sql']) {
   if (!existsSync(path.join(root, file))) failures.push(`Missing required file: ${file}`);
 }
 if (existsSync(path.join(root, 'supabase/fix-auth-login.sql'))) failures.push('supabase/fix-auth-login.sql must not live in the main project (demo-only parts are in supabase/seed/demo-auth-repair.sql).');
-for (const token of ['ServerTable', 'NotificationBell', 'OverviewPanel', 'OrdersPanel', 'SalesPanel', 'CustomersPanel', 'AuditPanel', 'AttendanceOpsPanel']) {
+for (const token of ['ServerTable', 'NotificationBell', 'OverviewPanel', 'OrdersPanel', 'SalesPanel', 'CustomersPanel', 'AuditPanel', 'AttendanceOpsPanel', 'ReportsPanel', 'ShiftsPanel', 'StockTable', 'TransfersTable', 'ExpensesTable', 'ReturnsTable']) {
   if (!new RegExp(`\\b${token}\\b`).test(dashboardSource) && token !== 'ServerTable') failures.push(`Dashboard does not use ${token}.`);
 }
 const demoGenerator = await readFile(path.join(root, 'scripts/generate-demo-seed.mjs'), 'utf8').catch(() => '');
-if (demoGenerator.includes("'10000000-0000-4000-8000-000000000001'")) failures.push('Demo seed must not target the production company id.');
-if (!/is_demo/.test(demoGenerator)) failures.push('Demo seed must mark its company is_demo = true.');
-const demoSql = await readFile(path.join(root, 'supabase/seed/demo.sql'), 'utf8').catch(() => '');
-if (demoSql.includes('10000000-0000-4000-8000-000000000001') || /'30000000-0000-4000-8000-00000000000[13]'/.test(demoSql)) failures.push('supabase/seed/demo.sql references production company/location ids; regenerate it (pnpm seed:demo:generate).');
+if (!/DEMO_REFUSED/.test(demoGenerator)) failures.push('Demo seed must refuse to run on a system that already holds real data (DEMO_REFUSED guard).');
+if (!/is_demo = true/.test(demoGenerator)) failures.push('Demo seed must flag the single company is_demo = true.');
+if (/0000000000d1/.test(demoGenerator)) failures.push('BIGGEST is a single-company system: the demo seed must not create a second company.');
 const syncScript = await readFile(path.join(root, 'scripts/sync-brand-assets.mjs'), 'utf8').catch(() => '');
 for (const target of ['apps/admin/public/brand', 'apps/store/public/brand', 'apps/branch-agent/assets/brand']) {
   if (!syncScript.includes(target)) failures.push(`Brand asset sync does not provision ${target}.`);

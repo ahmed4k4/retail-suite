@@ -38,7 +38,7 @@ function keyProblem(env: Env): string | null {
   return null;
 }
 const withHint = (message: string, env: Env) => /permission denied/i.test(message) ? `${message} — ${keyProblem(env) || 'طبّق Migration 0026 (صلاحيات service_role) من SQL Editor.'}` : message;
-// The store company is STORE_COMPANY_ID, or (when unset) the only NON-demo company in the database.
+// The store company is STORE_COMPANY_ID, or (when unset) the only company in the database (BIGGEST is a single-company system).
 const storeCompanyCache = new Map<string, string>();
 async function resolveStoreCompany(env: Env): Promise<{ id: string } | { error: string; message: string }> {
   if (env.STORE_COMPANY_ID) return { id: env.STORE_COMPANY_ID };
@@ -46,10 +46,9 @@ async function resolveStoreCompany(env: Env): Promise<{ id: string } | { error: 
   const cached = storeCompanyCache.get(key);
   if (cached) return { id: cached };
   try {
-    // Demo companies (is_demo = true) must never back the public storefront.
-    const { data, error } = await dbFor(env).from('companies').select('id').eq('is_demo', false).limit(2);
+    const { data, error } = await dbFor(env).from('companies').select('id').limit(2);
     if (error) { console.error('[store] company lookup failed', error.message); return { error: 'STORE_COMPANY_LOOKUP_FAILED', message: 'تعذر قراءة جدول الشركات: ' + error.message }; }
-    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة إنتاج غير تجريبية).` };
+    if (!data || data.length !== 1) return { error: 'STORE_NOT_CONFIGURED', message: `حدد STORE_COMPANY_ID في إعدادات الـ API (وُجد ${data?.length ?? 0} شركة).` };
     storeCompanyCache.set(key, data[0].id);
     return { id: data[0].id };
   } catch (e) {

@@ -195,3 +195,105 @@ export function AuditPanel({ db, companyId, role }: { db: any; companyId: string
     </>
   );
 }
+
+/* ------------------------------------------------- Stock / transfers / money */
+const TRANSFER_STATUS: Record<string, string> = { draft: 'مسودة', approved: 'معتمد', preparing: 'قيد التجهيز', in_transit: 'في الطريق', partially_received: 'استلام جزئي', completed: 'مكتمل', cancelled: 'ملغي' };
+
+export function StockTable({ db, companyId, locations, refreshKey, role }: { db: any; companyId: string; locations: { id: string; name: string }[]; refreshKey: number; role: string }) {
+  const columns: Col[] = [
+    { key: 'loc', header: 'الموقع', render: (r) => dash(r.locations?.name), exportValue: (r) => r.locations?.name },
+    { key: 'sku', header: 'SKU', render: (r) => <b className="code-text">{dash(r.variants?.sku)}</b>, exportValue: (r) => r.variants?.sku },
+    { key: 'model', header: 'الموديل', render: (r) => dash(r.variants?.models?.name), exportValue: (r) => r.variants?.models?.name },
+    { key: 'var', header: 'المقاس / اللون', render: (r) => `${dash(r.variants?.size)} / ${dash(r.variants?.color_name)}`, exportValue: (r) => `${r.variants?.size} / ${r.variants?.color_name}` },
+    { key: 'on', header: 'الرصيد الفعلي', sort: 'on_hand', render: (r) => <span className={Number(r.on_hand) <= 0 ? 'score-negative' : ''}>{Number(r.on_hand || 0)}</span>, exportValue: (r) => Number(r.on_hand || 0) },
+    { key: 'res', header: 'المحجوز', sort: 'reserved', render: (r) => Number(r.reserved || 0), exportValue: (r) => Number(r.reserved || 0) },
+    { key: 'av', header: 'المتاح', sort: 'available_quantity', render: (r) => <b>{Number(r.available_quantity ?? (Number(r.on_hand || 0) - Number(r.reserved || 0)))}</b>, exportValue: (r) => Number(r.available_quantity ?? 0) },
+  ];
+  const filters: FilterDef[] = [
+    { key: 'loc', label: 'الموقع', kind: 'select', column: 'location_id', options: locations.map((l) => ({ value: l.id, label: l.name })) },
+    { key: 'sku', label: 'SKU', kind: 'text', column: 'variants.sku' },
+    { key: 'size', label: 'المقاس', kind: 'text', column: 'variants.size' },
+  ];
+  return <ServerTable db={db} table="inventory_balances" select="location_id,variant_id,on_hand,reserved,available_quantity,locations(name),variants!inner(sku,size,color_name,models(name,code))" base={[['company_id', 'eq', companyId]]}
+    columns={columns} filters={filters} defaultSort={{ column: 'on_hand', asc: true }} rowKey={(r) => `${r.location_id}:${r.variant_id}`} refreshKey={refreshKey} exportName="stock-balances" canExport={ADMIN_ROLES.includes(role) || role === 'stock_keeper'}
+    emptyTitle="لا توجد أرصدة" emptyHint="تظهر الأرصدة بعد إدخال بضاعة أو تسوية مخزون." rowClassName={(r) => Number(r.on_hand) <= 0 ? 'row-alert' : undefined} />;
+}
+
+export function TransfersTable({ db, companyId, refreshKey, canAct, onApprove, onDispatch, onReceive }: { db: any; companyId: string; refreshKey: number; canAct: boolean; onApprove: (id: string) => void; onDispatch: (id: string) => void; onReceive: (row: any) => void }) {
+  const columns: Col[] = [
+    { key: 'doc', header: 'المستند', sort: 'document_no', render: (r) => <b className="code-text">{r.document_no}</b>, exportValue: (r) => r.document_no },
+    { key: 'from', header: 'من', render: (r) => dash(r.from?.name), exportValue: (r) => r.from?.name },
+    { key: 'to', header: 'إلى', render: (r) => dash(r.to?.name), exportValue: (r) => r.to?.name },
+    { key: 'status', header: 'الحالة', sort: 'status', render: (r) => <span className={`state ${r.status === 'completed' ? 'green' : r.status === 'cancelled' ? 'red' : r.status === 'draft' ? 'grey' : 'amber'}`}>{TRANSFER_STATUS[r.status] || r.status}</span>, exportValue: (r) => TRANSFER_STATUS[r.status] },
+    { key: 'lines', header: 'الأصناف', render: (r) => (r.transfer_lines || []).length, exportValue: (r) => (r.transfer_lines || []).length },
+    { key: 'qty', header: 'مرسل / مستلم', render: (r) => { const s = (r.transfer_lines || []).reduce((n: number, l: any) => n + Number(l.quantity_sent || 0), 0); const g = (r.transfer_lines || []).reduce((n: number, l: any) => n + Number(l.quantity_received || 0), 0); return `${s} / ${g}`; } },
+    { key: 'created', header: 'التاريخ', sort: 'created_at', render: (r) => when(r.created_at), exportValue: (r) => r.created_at },
+    { key: 'act', header: 'الإجراءات', render: (r) => {
+      if (!canAct) return '—';
+      const receiveLines = (r.transfer_lines || []).map((l: any) => ({ variantId: l.variant_id, quantity: Math.max(0, Number(l.quantity_sent || 0) - Number(l.quantity_received || 0)) })).filter((l: any) => l.quantity > 0);
+      return <div className="model-row-actions" onClick={(e) => e.stopPropagation()}>
+        {r.status === 'draft' && <button type="button" className="secondary-action" onClick={() => onApprove(r.id)}>اعتماد</button>}
+        {['approved', 'preparing'].includes(r.status) && <button type="button" className="secondary-action" onClick={() => onDispatch(r.id)}>إرسال</button>}
+        {['in_transit', 'partially_received'].includes(r.status) && <button type="button" className="secondary-action" disabled={!receiveLines.length} onClick={() => onReceive({ ...r, receiveLines })}>تسجيل الاستلام</button>}
+      </div>; } },
+  ];
+  const filters: FilterDef[] = [
+    { key: 'status', label: 'الحالة', kind: 'select', column: 'status', options: Object.entries(TRANSFER_STATUS).map(([value, label]) => ({ value, label })) },
+    { key: 'from', label: 'من تاريخ', kind: 'date_from', column: 'created_at' }, { key: 'to', label: 'إلى تاريخ', kind: 'date_to', column: 'created_at' },
+  ];
+  return <ServerTable db={db} table="transfers" select="id,document_no,status,created_at,from:locations!transfers_from_location_fkey(name),to:locations!transfers_to_location_fkey(name),transfer_lines(variant_id,quantity_sent,quantity_received)"
+    base={[['company_id', 'eq', companyId]]} columns={columns} filters={filters} searchColumns={['document_no']} searchPlaceholder="رقم المستند…" defaultSort={{ column: 'created_at', asc: false }} refreshKey={refreshKey} exportName="transfers" canExport emptyTitle="لا توجد تحويلات" />;
+}
+
+export function ExpensesTable({ db, companyId, refreshKey, branches, role }: { db: any; companyId: string; refreshKey: number; branches: { id: string; name: string }[]; role: string }) {
+  const columns: Col[] = [
+    { key: 'branch', header: 'الفرع', render: (r) => dash(r.branches?.name), exportValue: (r) => r.branches?.name },
+    { key: 'cat', header: 'التصنيف', sort: 'category', render: (r) => r.category, exportValue: (r) => r.category },
+    { key: 'amt', header: 'القيمة', sort: 'amount_minor', render: (r) => <b>{money(r.amount_minor)}</b>, exportValue: (r) => Number(r.amount_minor) / 100 },
+    { key: 'desc', header: 'البيان', render: (r) => dash(r.description), exportValue: (r) => r.description },
+    { key: 'date', header: 'التاريخ', sort: 'created_at', render: (r) => when(r.created_at), exportValue: (r) => r.created_at },
+  ];
+  const filters: FilterDef[] = [
+    { key: 'branch', label: 'الفرع', kind: 'select', column: 'branch_id', options: branches.map((b) => ({ value: b.id, label: b.name })) },
+    { key: 'cat', label: 'التصنيف', kind: 'text', column: 'category' },
+    { key: 'from', label: 'من تاريخ', kind: 'date_from', column: 'created_at' }, { key: 'to', label: 'إلى تاريخ', kind: 'date_to', column: 'created_at' },
+  ];
+  return <ServerTable db={db} table="expenses" select="id,category,amount_minor,description,created_at,branches(name)" base={[['company_id', 'eq', companyId]]} columns={columns} filters={filters}
+    searchColumns={['category', 'description']} searchPlaceholder="تصنيف أو بيان…" defaultSort={{ column: 'created_at', asc: false }} refreshKey={refreshKey} exportName="expenses" canExport={ADMIN_ROLES.includes(role)} emptyTitle="لا توجد مصروفات" />;
+}
+
+export function ReturnsTable({ db, refreshKey, role }: { db: any; refreshKey: number; role: string }) {
+  const columns: Col[] = [
+    { key: 'doc', header: 'رقم المستند', sort: 'document_no', render: (r) => <b className="code-text">{r.document_no}</b>, exportValue: (r) => r.document_no },
+    { key: 'branch', header: 'الفرع', render: (r) => dash(r.branches?.name), exportValue: (r) => r.branches?.name },
+    { key: 'sale', header: 'الفاتورة الأصلية', render: (r) => <span className="code-text">{dash(r.sales?.invoice_no || r.original_sale_id)}</span>, exportValue: (r) => r.sales?.invoice_no },
+    { key: 'reason', header: 'السبب', render: (r) => dash(r.reason), exportValue: (r) => r.reason },
+    { key: 'qty', header: 'القطع', render: (r) => (r.return_lines || []).reduce((n: number, l: any) => n + Number(l.quantity || 0), 0), exportValue: (r) => (r.return_lines || []).reduce((n: number, l: any) => n + Number(l.quantity || 0), 0) },
+    { key: 'refund', header: 'المسترد', render: (r) => money((r.return_lines || []).reduce((n: number, l: any) => n + Number(l.refund_minor || 0), 0)), exportValue: (r) => (r.return_lines || []).reduce((n: number, l: any) => n + Number(l.refund_minor || 0), 0) / 100 },
+    { key: 'date', header: 'التاريخ', sort: 'created_at', render: (r) => when(r.created_at), exportValue: (r) => r.created_at },
+  ];
+  return <ServerTable db={db} table="returns" select="id,document_no,reason,created_at,original_sale_id,branches(name),sales!returns_original_sale_id_fkey(invoice_no),return_lines(quantity,refund_minor)" columns={columns}
+    filters={[{ key: 'from', label: 'من تاريخ', kind: 'date_from', column: 'created_at' }, { key: 'to', label: 'إلى تاريخ', kind: 'date_to', column: 'created_at' }]}
+    searchColumns={['document_no', 'reason']} searchPlaceholder="رقم المستند أو السبب…" defaultSort={{ column: 'created_at', asc: false }} refreshKey={refreshKey} exportName="returns" canExport={ADMIN_ROLES.includes(role)} emptyTitle="لا توجد مرتجعات" />;
+}
+
+export function ShiftsPanel({ db, role }: { db: any; role: string }) {
+  const [branches, setBranches] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => { db.from('branches').select('id,name').order('name').then((r: any) => setBranches((r.data || []).map((b: any) => ({ value: b.id, label: b.name })))); }, [db]);
+  const columns: Col[] = [
+    { key: 'cashier', header: 'الكاشير', render: (r) => <b>{dash(r.profiles?.full_name)}</b>, exportValue: (r) => r.profiles?.full_name },
+    { key: 'branch', header: 'الفرع', render: (r) => dash(r.branches?.name), exportValue: (r) => r.branches?.name },
+    { key: 'open', header: 'فتح الوردية', sort: 'opened_at', render: (r) => when(r.opened_at), exportValue: (r) => r.opened_at },
+    { key: 'close', header: 'إغلاق الوردية', sort: 'closed_at', render: (r) => r.closed_at ? when(r.closed_at) : <span className="state amber">مفتوحة</span>, exportValue: (r) => r.closed_at },
+    { key: 'op', header: 'رصيد البداية', render: (r) => money(r.opening_cash_minor), exportValue: (r) => Number(r.opening_cash_minor) / 100 },
+    { key: 'act', header: 'النقد الفعلي', render: (r) => r.closed_at ? money(r.actual_cash_minor) : '—', exportValue: (r) => r.actual_cash_minor == null ? '' : Number(r.actual_cash_minor) / 100 },
+    { key: 'var', header: 'فرق الخزينة', sort: 'variance_minor', render: (r) => r.closed_at ? <b className={Number(r.variance_minor) < 0 ? 'score-negative' : Number(r.variance_minor) > 0 ? 'score-positive' : ''}>{money(r.variance_minor)}</b> : '—', exportValue: (r) => r.variance_minor == null ? '' : Number(r.variance_minor) / 100 },
+  ];
+  return (
+    <Panel title="ورديات الكاشير" sub="الورديات المفتوحة والمغلقة وفروق الخزينة (الفرق = النقد الفعلي − المتوقع)">
+      <ServerTable db={db} table="cash_shifts" select="id,cashier_id,opened_at,closed_at,opening_cash_minor,actual_cash_minor,variance_minor,profiles(full_name),branches(name)" columns={columns}
+        filters={[{ key: 'branch', label: 'الفرع', kind: 'select', column: 'branch_id', options: branches }, { key: 'from', label: 'من تاريخ', kind: 'date_from', column: 'opened_at' }, { key: 'to', label: 'إلى تاريخ', kind: 'date_to', column: 'opened_at' }]}
+        defaultSort={{ column: 'opened_at', asc: false }} exportName="cash-shifts" canExport={ADMIN_ROLES.includes(role)} emptyTitle="لا توجد ورديات" emptyHint="تظهر الورديات بعد أول فتح وردية من نقطة البيع." />
+    </Panel>
+  );
+}
