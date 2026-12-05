@@ -36,11 +36,12 @@ export function SelectOptions({ options, value, onChange, placeholder }: { optio
 }
 
 export type IntakeForm = { location: string; documentNo: string; variant: string; quantity: string; reason: string };
-export function Intake({ rows, locations, variants, form, setForm, showCreate, onClose, onSave }: {
-  rows: any[]; locations: LocationOption[]; variants: VariantOption[]; form: IntakeForm; setForm: Setter<IntakeForm>; showCreate: boolean; onClose: () => void; onSave: () => void;
+export function Intake({ table, rows, locations, variants, form, setForm, showCreate, onClose, onSave }: {
+  table?: ReactNode; rows: any[]; locations: LocationOption[]; variants: VariantOption[]; form: IntakeForm; setForm: Setter<IntakeForm>; showCreate: boolean; onClose: () => void; onSave: () => void;
 }) {
+  const Tbl = (props: any) => (table ?? <Tbl {...props} />);
   return <>
-    <Panel title="مستندات إدخال البضاعة" sub="سجل استلام البضاعة إلى مخازن الشركة مع الاحتفاظ برقم المستند والحركة"><Table headers={['رقم المستند','الموقع','الحالة','الأصناف','تاريخ الإنشاء']} rows={rows.map((row) => [<b className="code-text">{text(row.document_no)}</b>, text(row.locations?.name), <Status value={row.status}/>, (row.stock_intake_lines || []).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0), date(row.created_at)])}/></Panel>
+    <Panel title="مستندات إدخال البضاعة" sub="سجل استلام البضاعة إلى مخازن الشركة مع الاحتفاظ برقم المستند والحركة"><Tbl headers={['رقم المستند','الموقع','الحالة','الأصناف','تاريخ الإنشاء']} rows={rows.map((row) => [<b className="code-text">{text(row.document_no)}</b>, text(row.locations?.name), <Status value={row.status}/>, (row.stock_intake_lines || []).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0), date(row.created_at)])}/></Panel>
     {showCreate && <Modal title="إنشاء مستند إدخال بضاعة" onClose={onClose}><div className="form-grid">
       <Field label="المخزن المستلم"><SelectOptions options={locations.map((item) => ({ id: item.id, label: item.name }))} value={form.location} onChange={(location) => setForm((current) => ({ ...current, location }))} placeholder="اختر المخزن"/></Field>
       <Field label="الصنف / المقاس / اللون"><SelectOptions options={variants.map((item) => ({ id: item.id, label: `${item.sku} · ${item.models?.name || ''} · ${item.size || ''} · ${item.color_name || ''}` }))} value={form.variant} onChange={(variant) => setForm((current) => ({ ...current, variant }))} placeholder="اختر متغير المنتج"/></Field>

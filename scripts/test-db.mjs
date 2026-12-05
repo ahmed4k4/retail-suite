@@ -35,12 +35,11 @@ const out = `${result.stdout}\n${result.stderr}`;
 const passed = (out.match(/NOTICE:\s+ok - /g) || []).length;
 for (const line of out.split('\n')) if (/^== |ASSERTION FAILED|ERROR:|DETAIL:|CONTEXT:/.test(line)) console.log(line);
 if (result.status === 0) {
-  // BIGGEST is a single-company system: the demo is loaded into that company, flags it is_demo and refuses to run twice.
+  // BIGGEST is a single-company system: the sample data is loaded into that company as ordinary data and a second run is refused.
   const seed = psql(['-X', '-q', '-t', '-v', 'ON_ERROR_STOP=1', '-d', dbName, '-f', path.join(root, 'supabase/seed/demo.sql')]);
   if (seed.status !== 0) { console.error(`✗ sample data failed\n${seed.stderr}`); cleanup(); process.exit(1); }
   const check = psql(['-X', '-A', '-t', '-d', dbName], `select
     (select count(*) from public.companies) = 1
-    and (select is_demo from public.companies limit 1)
     and (select count(*) from public.models) >= 20
     and (select count(*) from public.sales) > 0
     and (select count(*) from public.online_orders where payment_status = 'paid') > 0
@@ -53,7 +52,7 @@ if (result.status === 0) {
   const counts = () => psql(['-X', '-A', '-t', '-d', dbName], `select (select count(*) from public.models) || ',' || (select count(*) from public.sales) || ',' || (select count(*) from public.profiles);`).stdout.trim();
   const before = counts();
   const again = psql(['-X', '-q', '-t', '-v', 'ON_ERROR_STOP=1', '-d', dbName, '-f', path.join(root, 'supabase/seed/demo.sql')]);
-  if (again.status === 0 || !String(again.stderr).includes('DEMO_REFUSED') || before !== counts()) { console.error(`✗ demo seed re-run guard failed (${before} -> ${counts()})\n${again.stderr}`); cleanup(); process.exit(1); }
+  if (again.status === 0 || !String(again.stderr).includes('SEED_ALREADY_LOADED') || before !== counts()) { console.error(`✗ demo seed re-run guard failed (${before} -> ${counts()})\n${again.stderr}`); cleanup(); process.exit(1); }
   // The API connects as service_role: it must be able to read what the storefront needs.
   const api = psql(['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', dbName], `set role service_role;
     select (select count(*) from public.storefront_settings) >= 0 and (select count(*) from public.branches) > 0 and (select count(*) from public.inventory_policy) = 1;`);

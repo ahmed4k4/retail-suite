@@ -297,3 +297,76 @@ export function ShiftsPanel({ db, role }: { db: any; role: string }) {
     </Panel>
   );
 }
+
+/* ---------------------------------------------------- Intake / model pager */
+export function IntakeTable({ db, companyId, locations, refreshKey, role }: { db: any; companyId: string; locations: { id: string; name: string }[]; refreshKey: number; role: string }) {
+  const columns: Col[] = [
+    { key: 'doc', header: 'رقم المستند', sort: 'document_no', render: (r) => <b className="code-text">{r.document_no}</b>, exportValue: (r) => r.document_no },
+    { key: 'loc', header: 'الموقع', render: (r) => dash(r.locations?.name), exportValue: (r) => r.locations?.name },
+    { key: 'lines', header: 'الأصناف', render: (r) => (r.stock_intake_lines || []).map((l: any) => `${l.variants?.sku || ''} × ${l.quantity}`).join('، ') || '—', exportValue: (r) => (r.stock_intake_lines || []).map((l: any) => `${l.variants?.sku} x ${l.quantity}`).join(' | ') },
+    { key: 'qty', header: 'إجمالي القطع', render: (r) => <b>{(r.stock_intake_lines || []).reduce((n: number, l: any) => n + Number(l.quantity || 0), 0)}</b>, exportValue: (r) => (r.stock_intake_lines || []).reduce((n: number, l: any) => n + Number(l.quantity || 0), 0) },
+    { key: 'status', header: 'الحالة', sort: 'status', render: (r) => <span className={`state ${r.status === 'posted' ? 'green' : 'grey'}`}>{r.status === 'posted' ? 'معتمد' : dash(r.status)}</span>, exportValue: (r) => r.status },
+    { key: 'date', header: 'التاريخ', sort: 'created_at', render: (r) => when(r.created_at), exportValue: (r) => r.created_at },
+  ];
+  return <ServerTable db={db} table="stock_intakes" select="id,document_no,status,created_at,location_id,locations(name),stock_intake_lines(quantity,variants(sku,size,color_name))" base={[['company_id', 'eq', companyId]]}
+    columns={columns} filters={[{ key: 'loc', label: 'الموقع', kind: 'select', column: 'location_id', options: locations.map((l) => ({ value: l.id, label: l.name })) }, { key: 'from', label: 'من تاريخ', kind: 'date_from', column: 'created_at' }, { key: 'to', label: 'إلى تاريخ', kind: 'date_to', column: 'created_at' }]}
+    searchColumns={['document_no']} searchPlaceholder="رقم المستند…" defaultSort={{ column: 'created_at', asc: false }} refreshKey={refreshKey} exportName="stock-intakes" canExport={ADMIN_ROLES.includes(role) || role === 'stock_keeper'} emptyTitle="لا توجد مستندات إدخال" emptyHint="سجّل أول إدخال بضاعة من زر «إضافة»." />;
+}
+
+/** Search + numbered pager for the model gallery (the gallery itself keeps its card layout). */
+export function ModelsPager({ page, setPage, search, setSearch, count, size, busy }: { page: number; setPage: (n: number) => void; search: string; setSearch: (s: string) => void; count: number; size: number; busy: boolean }) {
+  const [text, setText] = useState(search);
+  useEffect(() => { const t = window.setTimeout(() => { if (text !== search) { setSearch(text.replace(/[%,()*\\]/g, ' ').trim()); setPage(1); } }, 400); return () => window.clearTimeout(t); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pages = Math.max(1, Math.ceil(count / size));
+  const from = count === 0 ? 0 : (page - 1) * size + 1; const to = Math.min(count, page * size);
+  const win: (number | '…')[] = pages <= 7 ? Array.from({ length: pages }, (_, i) => i + 1) : [1, ...(page > 3 ? ['…' as const] : []), ...[page - 1, page, page + 1].filter((p) => p > 1 && p < pages), ...(page < pages - 2 ? ['…' as const] : []), pages];
+  return (
+    <div className="srv-toolbar models-pager">
+      <label className="table-search"><input value={text} onChange={(e) => setText(e.target.value)} placeholder="بحث باسم الموديل أو كوده…" aria-label="بحث في الموديلات" /></label>
+      <span className="srv-spacer" />
+      <small>{count === 0 ? 'لا توجد موديلات' : `عرض ${from.toLocaleString('ar-EG')}–${to.toLocaleString('ar-EG')} من ${count.toLocaleString('ar-EG')}`}</small>
+      <div className="srv-pages">
+        <button type="button" className="table-action" disabled={page <= 1 || busy} onClick={() => setPage(page - 1)}>السابق</button>
+        {win.map((p, i) => p === '…' ? <span key={`g${i}`} className="srv-gap">…</span> : <button key={p} type="button" className={`table-action ${p === page ? 'active' : ''}`} disabled={busy} onClick={() => setPage(p)}>{p.toLocaleString('ar-EG')}</button>)}
+        <button type="button" className="table-action" disabled={page >= pages || busy} onClick={() => setPage(page + 1)}>التالي</button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------- Cashbox ledger */
+const KIND_LABEL: Record<string, string> = { opening: 'رصيد افتتاحي', sale: 'مبيعات', expense: 'مصروف', income: 'إيراد', refund: 'مرتجع', transfer_in: 'تحويل وارد', transfer_out: 'تحويل صادر', closing_adjustment: 'تسوية إغلاق' };
+const NEGATIVE = ['expense', 'refund', 'transfer_out'];
+
+export function CashboxLedger({ db, refreshKey, role }: { db: any; refreshKey: number; role: string }) {
+  const [balances, setBalances] = useState<any[]>([]);
+  const [boxes, setBoxes] = useState<{ value: string; label: string }[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    db.rpc('admin_cashbox_balances').then((r: any) => { if (r.error) setError(r.error.message.includes('FORBIDDEN') ? '' : r.error.message); else { setBalances(r.data || []); setBoxes((r.data || []).map((b: any) => ({ value: b.cashbox_id, label: b.cashbox_name }))); } });
+  }, [db, refreshKey]);
+  if (!['super_admin', 'admin', 'accountant', 'branch_manager'].includes(role)) return null;
+  const columns: Col[] = [
+    { key: 'box', header: 'الخزينة', render: (r) => <b>{dash(r.cashboxes?.name)}</b>, exportValue: (r) => r.cashboxes?.name },
+    { key: 'kind', header: 'النوع', sort: 'kind', render: (r) => KIND_LABEL[r.kind] || r.kind, exportValue: (r) => KIND_LABEL[r.kind] },
+    { key: 'amt', header: 'القيمة', sort: 'amount_minor', render: (r) => <b className={NEGATIVE.includes(r.kind) ? 'score-negative' : 'score-positive'}>{NEGATIVE.includes(r.kind) ? '−' : ''}{money(r.amount_minor)}</b>, exportValue: (r) => (NEGATIVE.includes(r.kind) ? -1 : 1) * Number(r.amount_minor) / 100 },
+    { key: 'reason', header: 'البيان', render: (r) => dash(r.reason), exportValue: (r) => r.reason },
+    { key: 'by', header: 'المسؤول', render: (r) => dash(r.profiles?.full_name), exportValue: (r) => r.profiles?.full_name },
+    { key: 'date', header: 'التاريخ', sort: 'created_at', render: (r) => when(r.created_at), exportValue: (r) => r.created_at },
+  ];
+  return (
+    <>
+      <Panel title="أرصدة الخزائن" sub="الرصيد = الافتتاحي + المبيعات والإيرادات والتحويلات الواردة − المصروفات والمرتجعات والتحويلات الصادرة">
+        {error && <div className="inline-error">{error}</div>}
+        <div className="table-scroll srv-table"><table className="pro-table"><thead><tr><th>الخزينة</th><th>الفرع</th><th>الرصيد</th><th>الحركات</th><th>آخر حركة</th></tr></thead><tbody>
+          {balances.map((b) => <tr key={b.cashbox_id}><td data-label="الخزينة"><b>{b.cashbox_name}</b></td><td data-label="الفرع">{dash(b.branch_name)}</td><td data-label="الرصيد"><b className={Number(b.balance_minor) < 0 ? 'score-negative' : ''}>{money(b.balance_minor)}</b></td><td data-label="الحركات">{Number(b.movements)}</td><td data-label="آخر حركة">{when(b.last_movement)}</td></tr>)}
+        </tbody></table>{balances.length === 0 && <div className="empty-row"><b>لا توجد خزائن</b></div>}</div>
+      </Panel>
+      <Panel title="سجل حركة الخزائن" sub="كل حركة نقدية مرتبطة بالمصروف أو المبيعات أو المرتجعات أو التحويل الذي أنشأها">
+        <ServerTable db={db} table="cashbox_movements" select="id,kind,amount_minor,reason,created_at,cashbox_id,cashboxes(name),profiles(full_name)" columns={columns}
+          filters={[{ key: 'box', label: 'الخزينة', kind: 'select', column: 'cashbox_id', options: boxes }, { key: 'kind', label: 'النوع', kind: 'select', column: 'kind', options: Object.entries(KIND_LABEL).map(([value, label]) => ({ value, label })) }, { key: 'from', label: 'من تاريخ', kind: 'date_from', column: 'created_at' }, { key: 'to', label: 'إلى تاريخ', kind: 'date_to', column: 'created_at' }]}
+          searchColumns={['reason']} searchPlaceholder="البيان…" defaultSort={{ column: 'created_at', asc: false }} refreshKey={refreshKey} exportName="cashbox-movements" canExport={ADMIN_ROLES.includes(role)} emptyTitle="لا توجد حركات" />
+      </Panel>
+    </>
+  );
+}

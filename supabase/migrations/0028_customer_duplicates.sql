@@ -51,6 +51,3 @@ revoke all on function public.merge_customers(uuid,uuid,text) from public, anon;
 grant execute on function public.merge_customers(uuid,uuid,text) to authenticated;
 
 notify pgrst, 'reload schema';
-
--- The admin header shows a DEMO badge when the signed-in company is a demo company (column-level, read-only).
-grant select (id, name, currency, is_demo) on public.companies to authenticated;
